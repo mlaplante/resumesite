@@ -10,6 +10,18 @@ extend-exclude = [
   "blog-src/public/css/fonts.css",
 ]
 
+[default]
+# Narrow, context-anchored ignores for tokens that are only "typos" because
+# of how the tokenizer splits them. Prefer these over extend-words, which
+# would whitelist the fragment everywhere and hide real misspellings.
+extend-ignore-re = [
+  # GeoServer JVM property: -DENTITY_RESOLUTION_ALLOWLIST tokenizes as DENTITY.
+  "-DENTITY_RESOLUTION_ALLOWLIST",
+  # Deliberate prefix match in grep patterns ("external entit" catches
+  # entity/entities in log lines).
+  "external entit\\|",
+]
+
 [default.extend-words]
 # Brand names, acronyms, and accepted variants the default dictionary flags.
 aks = "aks"                  # Azure Kubernetes Service

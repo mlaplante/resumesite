@@ -2,11 +2,14 @@ name: Generate Blog Post
 
 on:
   schedule:
-    # Daily at 8:00 AM UTC. The duplicate/mis-title problems that once
+    # Daily at 07:23 UTC. The duplicate/mis-title problems that once
     # justified a 3x/week cadence are now caught by the pipeline's hard
     # duplicate guard, H1 title reconciliation, and the CI content tests,
     # so daily drafting is safe again.
-    - cron: '0 8 * * *'
+    # Deliberately off the top of the hour: GitHub delays or drops
+    # scheduled runs under load, worst at :00. The old '0 8 * * *' slot
+    # drifted 8-13h late in Nov 2026 and was skipped entirely on 2026-12-01.
+    - cron: '23 7 * * *'
   workflow_dispatch:
     inputs:
       mode:
