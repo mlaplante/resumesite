@@ -1,4 +1,5 @@
 import { handleContact } from './api/contact';
+import { dispatchBlogDraft } from './cron/blog-dispatch';
 
 export interface Env {
   ASSETS: Fetcher;
@@ -7,6 +8,9 @@ export interface Env {
   TURNSTILE_SECRET: string;
   CONTACT_FROM: string;
   CONTACT_TO: string;
+  // Fine-grained PAT (Actions: read/write on mlaplante/resumesite) used by
+  // the cron trigger to dispatch generate-blog-post.yml. Worker secret only.
+  GH_DISPATCH_TOKEN: string;
 }
 
 const ALLOW_HEADERS: HeadersInit = {
@@ -87,5 +91,11 @@ export default {
     }
 
     return response;
+  },
+
+  // Only one cron exists (wrangler.jsonc), so this doesn't check which fired.
+  // If a second cron is added, branch on controller.cron.
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await dispatchBlogDraft(env);
   },
 } satisfies ExportedHandler<Env>;

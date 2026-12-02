@@ -72,8 +72,9 @@ complying or silently refusing.
 - **Evidence, and a correction worth internalizing** — there are **two distinct pipelines**, and they use
   the human gate differently. Don't assume "it's in `drafts/`" means "it's not live," and don't assume
   "it's in `posts/`" means "it's live" — check whether a PR is open or merged instead:
-  - **(a) Automated daily pipeline** — `.github/workflows/generate-blog-post.yml` runs on cron `0 8 * * *`
-    (UTC) or manual `workflow_dispatch`, invoking `node scripts/generate-post-chain.js` (Claude, then Gemini). Verified in
+  - **(a) Automated daily pipeline** — `.github/workflows/generate-blog-post.yml` is dispatched daily at 07:23 UTC by the
+    Worker cron trigger (`wrangler.jsonc` → `worker/cron/blog-dispatch.ts`), with a backup GitHub cron `23 7 * * *` that a
+    `guard` job skips when today's draft exists, or manual `workflow_dispatch`, invoking `node scripts/generate-post-chain.js` (Claude, then Gemini). Verified in
     `scripts/lib/blog-post.js` (`POSTS_DIR = .../blog-src/src/content/posts`, `writeFileSync(filepath,
     content)` at line ~503) and in the workflow itself (`git add blog-src/src/content/posts/`): **this path
     writes the finished post file directly into `content/posts/`, not `content/drafts/`.** The workflow then

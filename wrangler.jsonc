@@ -12,6 +12,13 @@
     // filename from a previous deploy can fall back to the current asset.
     "run_worker_first": ["/api/*", "/css/*", "/js/*", "/_astro/*", "/_astro2/*"]
   },
+  // Primary trigger for the daily blog draft. GitHub's own `schedule:` runs
+  // 8-13h late for this repo, so the Worker dispatches the workflow on time
+  // (worker/cron/blog-dispatch.ts). Cloudflare crons are UTC. Keep in sync
+  // with the backup cron in .github/workflows/generate-blog-post.yml.
+  "triggers": {
+    "crons": ["23 7 * * *"]
+  },
   "observability": {
     "enabled": true
   },
