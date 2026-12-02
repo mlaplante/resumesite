@@ -300,7 +300,7 @@ The site deploys to **Cloudflare** as a Worker plus static assets:
 | `ci.yml`                       | PRs / push to master | ESLint, Worker + lib tests, Astro typecheck, full build, Lighthouse audit |
 | `codeql.yml`                   | PRs / push / weekly  | CodeQL static analysis of the Worker and scripts |
 | `dependabot-auto-merge.yml`    | Dependabot PRs       | Flag minor/patch dependency PRs for auto-merge |
-| `generate-blog-post.yml`       | Manual / Mon-Wed-Fri | Generate an AI blog post via Gemini and open a PR for review; merging the PR publishes it |
+| `generate-blog-post.yml`       | Worker cron / daily  | Generate an AI blog draft (Claude, then Gemini) and open a PR for review; merging the PR publishes it. Dispatched daily at 07:23 UTC by the Worker's cron trigger; the GitHub `schedule:` is a backup that skips itself if today's draft exists |
 | `gitleaks.yml`                 | PRs / push to master | Secret scanning over the full git history |
 | `link-check.yml`               | Weekly / manual      | Dead-link sweep of blog content; files an issue with the report |
 | `lint-workflows.yml`           | Workflow changes     | actionlint + zizmor security audit of workflow YAML |

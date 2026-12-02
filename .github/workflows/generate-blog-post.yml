@@ -2,13 +2,11 @@ name: Generate Blog Post
 
 on:
   schedule:
-    # Daily at 07:23 UTC. The duplicate/mis-title problems that once
-    # justified a 3x/week cadence are now caught by the pipeline's hard
-    # duplicate guard, H1 title reconciliation, and the CI content tests,
-    # so daily drafting is safe again.
-    # Deliberately off the top of the hour: GitHub delays or drops
-    # scheduled runs under load, worst at :00. The old '0 8 * * *' slot
-    # drifted 8-13h late in Nov 2026 and was skipped entirely on 2026-12-01.
+    # BACKUP trigger. The primary is the Worker cron in wrangler.jsonc
+    # (worker/cron/blog-dispatch.ts), which dispatches this workflow at
+    # 07:23 UTC. GitHub's scheduler ran this repo 8-13h late in Nov 2026 and
+    # skipped 2026-12-01 entirely. The guard job below skips this run when
+    # today's draft already exists. Keep the two crons in sync.
     - cron: '23 7 * * *'
   workflow_dispatch:
     inputs:
@@ -37,7 +35,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Stops a late `schedule` run from opening a second draft PR on a day the
+  # Worker cron already drafted one. Manual and Worker dispatches
+  # (workflow_dispatch) always run. The concurrency group above serialises
+  # near-simultaneous runs, so the second one sees the first one's branch.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # list branches and read the posts directory
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Skip a scheduled run if today's draft already exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # UTC on both sides: post filenames come from toISOString() in
+          # scripts/lib/blog-post.js and the draft branch from `date` below
+          # (runners are UTC).
+          DATE=$(date -u +%Y-%m-%d)
+          # An open draft PR: the generate job pushes blog/draft-<DATE>-<slug>.
+          open=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/blog/draft-${DATE}-" --jq 'length')
+          # An already-merged draft: a post file dated today on master.
+          merged=$(gh api "repos/${GITHUB_REPOSITORY}/contents/blog-src/src/content/posts?ref=master" \
+            --jq "[.[] | select(.name | startswith(\"${DATE}-\"))] | length")
+          if [ "$open" -gt 0 ] || [ "$merged" -gt 0 ]; then
+            echo "Draft for ${DATE} already exists (branches: $open, merged posts: $merged); skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   generate:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write  # commit the draft branch and push it
