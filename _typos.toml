@@ -20,6 +20,13 @@ extend-ignore-re = [
   # Deliberate prefix match in grep patterns ("external entit" catches
   # entity/entities in log lines).
   "external entit\\|",
+  # Deliberate prefix matches in TeamCity log greps: "regist" catches
+  # register/registered/registration, "authenticat" catches
+  # authenticate/authentication.
+  "\\(regist\\|authoriz",
+  "login\\|authenticat'",
+  # Look-alike agent name example (digit 1 in place of l): build-07 vs bui1d-07.
+  "bui1d-07",
 ]
 
 [default.extend-words]
