@@ -26,7 +26,7 @@
     "astro": "^7.4.13",
     "pdfkit": "^0.21.0",
     "satori": "^0.63.2",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "wawoff2": "^2.0.1"
   },
   "devDependencies": {
