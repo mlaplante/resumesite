@@ -33,12 +33,16 @@ jobs:
           # disk, so checking them here would only produce false positives.
           # 429 is accepted — rate-limited is not broken. LinkedIn and X
           # block bots outright, so they can't be checked meaningfully.
+          # The OpenSSF Scorecard badge in README.md is an image generated
+          # on request; its API is slow enough to time out on its own, and
+          # a timeout there says nothing about our links.
           args: >-
             --no-progress
             --scheme https --scheme http
             --accept '100..=103,200..=299,429'
             --exclude 'linkedin\.com'
             --exclude '(twitter|x)\.com'
+            --exclude 'api\.scorecard\.dev'
             'blog-src/src/content/**/*.md'
             README.md
           output: lychee-report.md
