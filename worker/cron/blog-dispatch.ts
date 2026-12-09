@@ -3,7 +3,8 @@ import type { Env } from '../index';
 const BLOG_DISPATCH_URL =
   'https://api.github.com/repos/mlaplante/resumesite/actions/workflows/generate-blog-post.yml/dispatches';
 
-// Fired by the "triggers.crons" entry in wrangler.jsonc. GitHub's schedule:
+// Fired by the "triggers.crons" entry in wrangler.jsonc (mirrored in
+// cloudflare.config.ts). GitHub's schedule:
 // trigger is unreliable for this repo (8-13h late, sometimes dropped), so the
 // Worker starts the daily blog-draft workflow itself. The GitHub cron remains
 // as a backup; the workflow's guard job skips it when today's draft exists.

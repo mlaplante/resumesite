@@ -6,6 +6,7 @@ tmp/
 screenshots/
 dist/
 .wrangler/
+.cloudflare/
 blog-src/node_modules/
 blog-src/.astro/
 

@@ -11,8 +11,8 @@
     "typecheck": "npm run typecheck:site && npm run typecheck:worker",
     "typecheck:site": "cd blog-src && npx astro check",
     "typecheck:worker": "tsc -p worker/tsconfig.json",
-    "worker:dev": "npx wrangler dev",
-    "worker:deploy": "npx wrangler deploy",
+    "worker:dev": "npx cf dev",
+    "worker:deploy": "npx cf deploy",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",
@@ -35,12 +35,14 @@
     "@cloudflare/vitest-plugin": "^1.10.4",
     "@cloudflare/workers-types": "^5.20261207.1",
     "@eslint/js": "^10.0.1",
+    "cf": "^1.0.0",
     "eslint": "^10.16.0",
     "eslint-plugin-astro": "^3.2.3",
     "globals": "^17.15.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.1"
   },
   "overrides": {
     "miniflare": {

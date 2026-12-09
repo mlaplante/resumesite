@@ -34,7 +34,7 @@ A modern, fully Astro-powered personal portfolio and security consulting website
 | **Content**  | Markdown content collections with Zod-validated schemas |
 | **Styling**  | Scoped Astro styles, Bootstrap (self-hosted, PurgeCSS-trimmed), Linea & Ionicons |
 | **Runtime**  | Cloudflare Workers + D1 (`/api/contact` form backend) |
-| **Hosting**  | Cloudflare (static assets + Worker via `wrangler deploy`) |
+| **Hosting**  | Cloudflare (static assets + Worker via `cf deploy`) |
 | **CDN**      | Cloudflare |
 | **Captcha**  | Cloudflare Turnstile |
 | **Email**    | ForwardEmail.net API |
@@ -101,7 +101,10 @@ resumesite/
 ├── githooks/pre-commit             # Optional gitleaks secret scan (git config core.hooksPath githooks)
 ├── docs/archive/                   # Historical design/plan documents
 ├── vitest.config.ts                # Two-project test config (worker + lib)
-├── wrangler.jsonc                  # Cloudflare Worker config (D1 binding, assets)
+├── wrangler.jsonc                  # Cloudflare Worker config (D1 binding, assets) — kept as a mirror for
+│                                    #   Workers Builds' dashboard deploy until that switches to `cf deploy`
+├── cloudflare.config.ts            # Same config for the `cf` CLI (`cf dev` / `cf deploy`)
+├── wrangler.config.ts              # Wrangler-bundler build settings (assets directory) for `cf`
 ├── _typos.toml                     # Spell-check exceptions for the typos workflow
 ├── package.json                    # Root npm scripts (delegates to blog-src/)
 └── .github/workflows/
@@ -122,7 +125,7 @@ resumesite/
 
 - **Node.js 22+** (required for Astro 7)
 - Git
-- A Cloudflare account with `wrangler` configured (for Worker development / deployment)
+- A Cloudflare account with the `cf` CLI configured (for Worker development / deployment)
 
 ### Installation
 
@@ -289,7 +292,9 @@ Two vitest projects:
 The site deploys to **Cloudflare** as a Worker plus static assets:
 
 1. Build emits the static site into `dist/` (configured via `astro.config.mjs`)
-2. `wrangler deploy` uploads the Worker (`worker/index.ts`) and the assets directory together
+2. `cf deploy` uploads the Worker (`worker/index.ts`) and the assets directory together (config in
+   `cloudflare.config.ts` / `wrangler.config.ts`; `wrangler.jsonc` is kept in sync as a mirror because
+   the Workers Builds dashboard still runs `npx wrangler deploy` on push to `master`)
 3. The Worker handles `/api/contact`; everything else is served from the bound `ASSETS` fetcher
 4. The `purge-cloudflare-cache.yml` workflow fires on pushes to `master` and verifies the deployed Worker responds — its README badge doubles as a deploy-status badge. It probes the `workers.dev` URL (not the custom domain, whose bot protection 403s CI runners); if your account subdomain differs from the default, set the `DEPLOY_CHECK_HOST` repository variable. If the `CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_API_TOKEN` secrets are configured it also purges the edge cache first; otherwise the purge is skipped and cached content simply expires on its normal TTL
 

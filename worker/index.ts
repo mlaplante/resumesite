@@ -93,7 +93,8 @@ export default {
     return response;
   },
 
-  // Only one cron exists (wrangler.jsonc), so this doesn't check which fired.
+  // Only one cron exists (wrangler.jsonc, mirrored in cloudflare.config.ts),
+  // so this doesn't check which fired.
   // If a second cron is added, branch on controller.cron.
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await dispatchBlogDraft(env);
