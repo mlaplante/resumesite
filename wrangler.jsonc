@@ -1,4 +1,8 @@
 {
+  // Kept as a mirror of cloudflare.config.ts (the config `cf dev`/`cf deploy`
+  // read) because the Workers Builds dashboard still runs `npx wrangler
+  // deploy` on push to master. Keep every field in both files in sync until
+  // the dashboard's deploy command switches to `npx cf deploy`.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "resumesite",
   "compatibility_date": "2026-11-01",
@@ -15,7 +19,8 @@
   // Primary trigger for the daily blog draft. GitHub's own `schedule:` runs
   // 8-13h late for this repo, so the Worker dispatches the workflow on time
   // (worker/cron/blog-dispatch.ts). Cloudflare crons are UTC. Keep in sync
-  // with the backup cron in .github/workflows/generate-blog-post.yml.
+  // with cloudflare.config.ts's `triggers` and the backup cron in
+  // .github/workflows/generate-blog-post.yml.
   "triggers": {
     "crons": ["23 7 * * *"]
   },

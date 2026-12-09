@@ -3,7 +3,8 @@ name: Generate Blog Post
 on:
   schedule:
     # BACKUP trigger. The primary is the Worker cron in wrangler.jsonc
-    # (worker/cron/blog-dispatch.ts), which dispatches this workflow at
+    # (mirrored in cloudflare.config.ts; worker/cron/blog-dispatch.ts),
+    # which dispatches this workflow at
     # 07:23 UTC. GitHub's scheduler ran this repo 8-13h late in Nov 2026 and
     # skipped 2026-12-01 entirely. The guard job below skips this run when
     # today's draft already exists. Keep the two crons in sync.
