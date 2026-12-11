@@ -215,11 +215,35 @@ jobs:
           EOF
           )
 
-          gh pr create \
-            --title "📝 Blog Draft: $DRAFT_TITLE" \
-            --body "$PR_BODY" \
-            --label "blog-draft" \
-            --base master
+          # Retry transient API errors (2026-12-11: `gh pr create` got an HTTP
+          # 504 after the branch was pushed, and the run failed with no PR). A
+          # timed-out request may still have opened the PR, so each retry first
+          # checks for an open PR on this branch and stops if there is one.
+          pr_exists() {
+            local n
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}" --jq 'length') || return 1
+            [ "$n" -gt 0 ]
+          }
+          pr_created=0
+          for attempt in 1 2 3 4; do
+            if [ "$attempt" -gt 1 ] && pr_exists; then
+              echo "PR for $BRANCH already exists; not creating another."
+              pr_created=1; break
+            fi
+            if gh pr create \
+              --title "📝 Blog Draft: $DRAFT_TITLE" \
+              --body "$PR_BODY" \
+              --label "blog-draft" \
+              --base master; then
+              pr_created=1; break
+            fi
+            echo "::warning::gh pr create failed (attempt $attempt of 4)"
+            [ "$attempt" -lt 4 ] && sleep $((attempt * 15))
+          done
+          if [ "$pr_created" -ne 1 ] && ! pr_exists; then
+            echo "::error::Could not open the draft PR; $BRANCH is pushed, so open it manually."
+            exit 1
+          fi
 
           # Pushes and PRs made with GITHUB_TOKEN start no workflow runs, so on
           # its own this PR would get no CI at all: no content-schema/dedupe
