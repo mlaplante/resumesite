@@ -33,6 +33,10 @@ export const SEMANTIC_THRESHOLD = Number(process.env.SEMANTIC_THRESHOLD ?? 0.85)
 // call plus one embedding.
 export const PICK_TOPIC_MAX_ATTEMPTS = 6;
 export const NEWS_TOPIC_ATTEMPTS = 3;
+// Full drafts written per auto run before giving up. A draft that the final
+// duplicate guard rejects sends the run back to pick another topic; each extra
+// draft costs one full post generation.
+export const DRAFT_MAX_ATTEMPTS = 3;
 
 export const SYSTEM_PROMPT =
   `You are a skilled technical writer for Michael LaPlante's blog. Michael is an SVP of Information Security and Operations with 15+ years of experience. Write engaging, practical posts that share real insight. Use a professional but approachable tone. Include concrete examples and actionable takeaways. Focus on technical deep dives with meaningful code snippets, configuration examples, and hands-on engineering detail. Avoid making AI or machine learning the primary topic — keep the emphasis on code, infrastructure, and practical engineering.`;
@@ -713,44 +717,62 @@ export async function runGenerator({ argv, providerName, generate, embed, suppor
     }
   }
 
-  if (mode === 'auto') {
-    const existing = getExistingPosts();
-    const news = await fetchRecentNews();
+  // An auto-picked topic is only checked by its title, but the final guard
+  // below scores the written post's title + excerpt, which reads closer to the
+  // archive (2026-12-11: a Cisco email-gateway zero-day post passed as a topic,
+  // then scored 86% against the Barracuda email-gateway post once written, and
+  // the run failed with no draft). So when the model picked the topic, a draft
+  // the final guard rejects is set aside and the run picks a different topic,
+  // up to DRAFT_MAX_ATTEMPTS drafts. A topic the user supplied, or a git-log
+  // post, still stops on the first rejection.
+  const autoTopic = mode === 'auto';
+  const existing = supportsAuto && !fromGit ? getExistingPosts() : [];
+  let news = [];
+  if (autoTopic) {
+    news = await fetchRecentNews();
     console.log(`Fetched ${news.length} recent security news item(s) for topic grounding.`);
-    ({ topic, source } = await pickUniqueTopic(generate, existing, embed, { news }));
-    console.log(`Auto-selected topic: ${topic}${source ? ` (from news: ${source.title})` : ''}`);
-    mode = 'topic';
   }
+  const rejectedDrafts = [];
+  let content;
+  let title;
 
-  if (mode === 'topic') {
-    userPrompt = topicUserPrompt(topic, source);
-  }
+  for (let attempt = 1; ; attempt++) {
+    if (autoTopic) {
+      // Rejected drafts join the exclusion list and the similarity check, so
+      // the next pick steers away from them too.
+      ({ topic, source } = await pickUniqueTopic(generate, [...existing, ...rejectedDrafts], embed, { news }));
+      console.log(`Auto-selected topic: ${topic}${source ? ` (from news: ${source.title})` : ''}`);
+      mode = 'topic';
+    }
 
-  // Try once, and if the LLM emits an unparseable / file-path-style title,
-  // give it one more shot with a stronger nudge before giving up.
-  let content = await generate({ system: activeSystemPrompt(), user: userPrompt });
-  let title = extractTitle(content);
-  if (!title) {
-    console.warn('First response had no parseable title; retrying with stricter instructions.');
-    content = await generate({
-      system: activeSystemPrompt(),
-      user: `${userPrompt}\n\nIMPORTANT: Your previous response did not begin with a "TITLE: ..." line. Start your response with exactly:\nTITLE: <a clear, human-readable title in Title Case, with no slashes, no file extensions, and no code identifiers>`,
-    });
+    if (mode === 'topic') {
+      userPrompt = topicUserPrompt(topic, source);
+    }
+
+    // Try once, and if the LLM emits an unparseable / file-path-style title,
+    // give it one more shot with a stronger nudge before giving up.
+    content = await generate({ system: activeSystemPrompt(), user: userPrompt });
     title = extractTitle(content);
-  }
-  // A syntactically-valid TITLE directive can still be a stray code line the
-  // model latched onto; the body's opening heading is the tiebreaker.
-  title = reconcileTitle(title, content);
-  if (!title) {
-    console.error('Refusing to write post: could not extract a valid title from the LLM response.');
-    process.exit(1);
-  }
+    if (!title) {
+      console.warn('First response had no parseable title; retrying with stricter instructions.');
+      content = await generate({
+        system: activeSystemPrompt(),
+        user: `${userPrompt}\n\nIMPORTANT: Your previous response did not begin with a "TITLE: ..." line. Start your response with exactly:\nTITLE: <a clear, human-readable title in Title Case, with no slashes, no file extensions, and no code identifiers>`,
+      });
+      title = extractTitle(content);
+    }
+    // A syntactically-valid TITLE directive can still be a stray code line the
+    // model latched onto; the body's opening heading is the tiebreaker.
+    title = reconcileTitle(title, content);
+    if (!title) {
+      console.error('Refusing to write post: could not extract a valid title from the LLM response.');
+      process.exit(1);
+    }
 
-  // Final guard against duplicates the LLM may have drifted into, even when
-  // the originally-picked topic was unique. Uses the post body's excerpt to
-  // give the semantic check more signal than the title alone.
-  if (supportsAuto && !fromGit) {
-    const existing = getExistingPosts();
+    // Final guard against duplicates the LLM may have drifted into, even when
+    // the originally-picked topic was unique. Uses the post body's excerpt to
+    // give the semantic check more signal than the title alone.
+    if (!(supportsAuto && !fromGit)) break;
     const excerpt = makeExcerpt(content);
     const { score, title: similarTo, mode: simMode } = await scoreSimilarity(
       { title, excerpt },
@@ -758,12 +780,16 @@ export async function runGenerator({ argv, providerName, generate, embed, suppor
       embed,
     );
     const threshold = simMode === 'semantic' ? SEMANTIC_THRESHOLD : DUPLICATE_THRESHOLD;
-    if (score >= threshold) {
-      console.error(
-        `Refusing to write duplicate post. Generated title "${title}" is ${(score * 100).toFixed(0)}% ${simMode} similarity to existing "${similarTo}".`,
-      );
-      process.exit(1);
+    if (score < threshold) break;
+
+    const why = `Generated title "${title}" is ${(score * 100).toFixed(0)}% ${simMode} similarity to existing "${similarTo}".`;
+    if (autoTopic && attempt < DRAFT_MAX_ATTEMPTS) {
+      console.warn(`Discarding draft ${attempt} of ${DRAFT_MAX_ATTEMPTS}: ${why} Picking a different topic.`);
+      rejectedDrafts.push({ title, excerpt });
+      continue;
     }
+    console.error(`Refusing to write duplicate post. ${why}`);
+    process.exit(1);
   }
 
   const slug = slugify(title);
