@@ -15,16 +15,6 @@ extend-exclude = [
 # of how the tokenizer splits them. Prefer these over extend-words, which
 # would whitelist the fragment everywhere and hide real misspellings.
 extend-ignore-re = [
-  # GeoServer JVM property: -DENTITY_RESOLUTION_ALLOWLIST tokenizes as DENTITY.
-  "-DENTITY_RESOLUTION_ALLOWLIST",
-  # Deliberate prefix match in grep patterns ("external entit" catches
-  # entity/entities in log lines).
-  "external entit\\|",
-  # Deliberate prefix matches in TeamCity log greps: "regist" catches
-  # register/registered/registration, "authenticat" catches
-  # authenticate/authentication.
-  "\\(regist\\|authoriz",
-  "login\\|authenticat'",
   # Look-alike agent name example (digit 1 in place of l): build-07 vs bui1d-07.
   "bui1d-07",
 ]
@@ -48,3 +38,16 @@ pn = "pn"                    # nmap -Pn (skip host discovery)
 shure = "shure"              # Shure SM7B microphone
 sie = "sie"                  # SIEM/SIEMs tokenizes as SIE + Ms
 unparseable = "unparseable"  # valid variant of "unparsable"
+
+[type.md]
+# Fenced code blocks in Markdown (blog posts, READMEs) hold shell commands,
+# queries, configs and log samples. Their tokens are tool syntax, not English
+# (nftables "iif", grep prefixes like "regist", JVM flags), so every new
+# auto-generated post risks a false positive there. Skip the blocks and keep
+# checking the prose around them. A fence is ``` or ~~~ at the start of a
+# line (optionally indented, e.g. inside a list item); the block runs to the
+# next fence line.
+extend-ignore-re = [
+  "(?sm)^[ \\t]*```[^\\n]*\\n.*?^[ \\t]*```",
+  "(?sm)^[ \\t]*~~~[^\\n]*\\n.*?^[ \\t]*~~~",
+]
