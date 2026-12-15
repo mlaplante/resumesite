@@ -36,8 +36,13 @@ jobs:
           # The OpenSSF Scorecard badge in README.md is an image generated
           # on request; its API is slow enough to time out on its own, and
           # a timeout there says nothing about our links.
+          # Government and standards sites (NIST's CSRC, for one) return a
+          # brief 503 now and then; a longer pause between the default
+          # retries lets a short outage pass instead of failing the run.
           args: >-
             --no-progress
+            --max-retries 3
+            --retry-wait-time 10
             --scheme https --scheme http
             --accept '100..=103,200..=299,429'
             --exclude 'linkedin\.com'
