@@ -352,7 +352,7 @@ The broader checklist:
 - **MFA and centralized auth** for admins where your deployment supports it, with local accounts limited to documented break-glass use.
 - **Automated config backups to git** with diffs reviewed or alerted on. The audit script above, run daily, will catch a new admin account within 24 hours.
 - **Off-box logging** to a SIEM the appliance can't modify, with an alert when log volume from the device drops to zero.
-- **An edge-device patch SLA measured in hours or days** for actively exploited criticals, with a separate "restrict access now" playbook that doesn't require a change window.
+- **An edge-device patch SLA measured in hours or days** for actively exploited critical vulnerabilities, with a separate "restrict access now" playbook that doesn't require a change window.
 
 ## The Takeaway
 
