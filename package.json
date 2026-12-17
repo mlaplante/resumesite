@@ -31,18 +31,18 @@
     "personal-website"
   ],
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
-    "@cloudflare/vitest-plugin": "^1.11.3",
-    "@cloudflare/workers-types": "^5.20261210.1",
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@cloudflare/vitest-plugin": "^1.12.1",
+    "@cloudflare/workers-types": "^5.20261216.1",
     "@eslint/js": "^10.0.1",
     "cf": "^1.1.0",
     "eslint": "^10.17.0",
     "eslint-plugin-astro": "^3.2.3",
     "globals": "^17.15.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.175.0"
   },
   "overrides": {
     "miniflare": {
