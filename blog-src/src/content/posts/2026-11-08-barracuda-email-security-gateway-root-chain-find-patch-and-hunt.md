@@ -247,8 +247,7 @@ Find every connection to the admin interface from outside your management networ
 index=firewall action=allowed
     [| inputlookup esg_appliances.csv | fields dest_ip ]
     dest_port IN (443, 8000)
-| lookup mgmt_networks.csv cidr AS src_ip OUTPUT cidr AS is_mgmt
-| where isnull(is_mgmt)
+| where NOT cidrmatch("10.20.30.0/24", src_ip)
 | stats count AS connections,
         min(_time) AS first_seen,
         max(_time) AS last_seen,
