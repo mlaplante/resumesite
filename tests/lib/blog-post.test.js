@@ -22,6 +22,7 @@ import {
   parseNewsPick,
   newsTopicPickerPrompt,
   topicUserPrompt,
+  gitUserPrompt,
   topicPickerPrompt,
   sourcesSection,
   evergreenFocusArea,
@@ -633,6 +634,13 @@ describe('news-grounded writer prompt and sources', () => {
     expect(grounded).toContain('Headline: Node.js [Security] Release');
     expect(grounded).toMatch(/do not invent CVE identifiers/);
     expect(topicUserPrompt('Some Topic')).not.toContain('Headline:');
+  });
+
+  it('asks for kql and spl tags, which the hunt library is built from', () => {
+    for (const prompt of [topicUserPrompt('Some Topic'), gitUserPrompt('abc123 fix')]) {
+      expect(prompt).toContain('`kql`');
+      expect(prompt).toContain('`spl`');
+    }
   });
 
   it('renders a deterministic, link-safe Sources section', () => {

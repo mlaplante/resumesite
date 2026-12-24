@@ -9,6 +9,7 @@ This site is a unified Astro 6 project. The homepage is a portfolio/resume; the 
 - [Homepage / Portfolio](https://michaellaplante.com/): Bio, experience, expertise, and contact information.
 - [Uses](https://michaellaplante.com/uses/): Hardware, software, and tooling used day-to-day.
 - [Blog index](https://michaellaplante.com/blog/): Paginated list of all published posts.
+- [Hunt library](https://michaellaplante.com/hunts/): Every KQL and SPL query from the blog posts, searchable, each linked to its post. Untested starting points.
 - [Blog about](https://michaellaplante.com/blog/about/): Background on the blog's purpose and editorial approach.
 - [RSS feed](https://michaellaplante.com/blog/rss.xml): Full-text RSS for the blog.
 - [Sitemap](https://michaellaplante.com/sitemap-index.xml): Machine-readable index of every page on the site.

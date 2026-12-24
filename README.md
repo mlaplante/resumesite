@@ -15,6 +15,7 @@ A modern, fully Astro-powered personal portfolio and security consulting website
 - **Blog with Taxonomy**: Category, tag, and multi-part **series** pages, RSS + JSON feeds, related posts, per-post author bio, desktop + mobile tables of contents, in-page reading progress
 - **Dark Mode with Manual Toggle**: A site-wide toggle (blog nav + portfolio) backed by `public/js/theme.js` — explicit choice persists in `localStorage`, otherwise the OS preference is followed live; code blocks switch to the Shiki dark theme
 - **Full-Archive Blog Search**: Client-side search over a build-time JSON index (`/blog/search.json`) covering every post, not just the current page
+- **Hunt Library**: `/hunts` collects every KQL and SPL query from the published posts, with search and filters by language, log source, and topic. It is extracted from the post Markdown at build time (`src/utils/hunts.ts`), so a new post's queries appear with no extra step
 - **Printable + Downloadable Résumé**: `/resume` renders a print-optimized résumé, and `/resume.pdf` is a true PDF generated at build time (pdfkit + the site's own Poppins fonts) — both driven by a single shared data module (`src/data/resume.ts`) that also powers the homepage experience/skills/certifications sections, so neither can drift from the site
 - **Consulting Services Page**: `/services` lays out the consulting offerings, engagement process, and a `ProfessionalService` structured-data block for the security-consulting side of the business
 - **Uses Page**: `/uses` catalogs the hardware, software, and tools used day to day
@@ -77,6 +78,8 @@ resumesite/
 │       └── utils/
 │           ├── readTime.ts         # Word count / reading time
 │           ├── format.ts           # Shared date formatting
+│           ├── hunts.ts            # Extracts KQL/SPL queries from post Markdown (/hunts)
+│           ├── huntSearch.ts       # Search + filter logic for /hunts
 │           ├── posts.ts            # Shared post sorting / querying helpers
 │           ├── schema.ts           # JSON-LD helpers (incl. safe </script> escaping)
 │           ├── slug.ts             # URL-safe slugify shared with the draft scripts
@@ -94,6 +97,7 @@ resumesite/
 │   ├── generate-post.js            # Anthropic Claude (manual)
 │   ├── generate-post-gemini.js     # Google Gemini
 │   ├── generate-post-gh-models.js  # GitHub Models
+│   ├── check-hunt-labels.js        # CI: warns about untagged queries in new posts
 │   └── backfill-updated.js         # Adds `updated:` frontmatter from git history
 ├── tests/
 │   ├── worker/contact.test.ts      # Contact-handler integration tests (Workers runtime)
@@ -205,6 +209,20 @@ The blog lives at [michaellaplante.com/blog](https://michaellaplante.com/blog).
 - `dev-session` — Development session recaps and technical walkthroughs
 - `thought-leadership` — Industry trends, opinions, and insights
 - `project-update` — Reserved for git-log-derived posts (auto-categorized by the AI draft pipeline)
+
+### Hunt library
+
+`/hunts` lists every fenced block tagged `kql`, `kusto`, `spl` or `splunk` in a
+published post, with the query text unchanged and a link to the heading it sits
+under. It is rebuilt with the site, so merging a post adds its queries. The
+queries are not run against real logs, and the page says so.
+
+- The draft generator asks the model to tag every query, then tags any it missed
+  (`labelQueryFences` in `blog-src/src/utils/hunts.ts`).
+- An untagged (or `text`) block still counts when it is clearly KQL or SPL.
+- CI adds a warning, never a failure, to a new post with an untagged block that
+  looks like a query (`scripts/check-hunt-labels.js`).
+- Tag a block `plaintext` to keep it out, for example a pseudo-query.
 
 ### Social cards (OG images)
 

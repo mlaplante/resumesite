@@ -40,6 +40,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Advisory: annotates a new post whose KQL or SPL block has no language
+      # tag, since /hunts may miss it. Never fails, so it can't hold up a post.
+      - name: Check query labels in new posts
+        continue-on-error: true
+        run: node scripts/check-hunt-labels.js
+
   test:
     name: Worker + lib tests
     runs-on: ubuntu-latest

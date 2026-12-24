@@ -63,6 +63,7 @@ const currentPath = Astro.url.pathname;
           <a href="/" aria-current={currentPath === '/' ? 'page' : undefined}>Home</a>
           <a href="/services/" aria-current={currentPath === '/services/' ? 'page' : undefined}>Services</a>
           <a href={baseUrl} aria-current={currentPath.startsWith('/blog/') && !currentPath.includes('/about/') ? 'page' : undefined}>Blog</a>
+          <a href="/hunts/" aria-current={currentPath === '/hunts/' ? 'page' : undefined}>Hunts</a>
           <a href={`${baseUrl}/about/`} aria-current={currentPath === '/blog/about/' ? 'page' : undefined}>About</a>
           <a href="/uses/" aria-current={currentPath === '/uses/' ? 'page' : undefined}>Uses</a>
           <a href="/resume/" aria-current={currentPath === '/resume/' ? 'page' : undefined}>Résumé</a>

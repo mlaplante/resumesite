@@ -163,6 +163,14 @@ body {
   transition: transform 0.25s ease, opacity 0.25s ease;
 }
 
+/* Eight links only just fit a portrait tablet; tighten them so they stay on
+   one row until the menu collapses. */
+@media (max-width: 820px) {
+  .blog-nav .nav-links {
+    gap: 16px;
+  }
+}
+
 /* Collapse the nav into a tappable menu on narrow screens. */
 @media (max-width: 640px) {
   /* Let the links wrap onto their own full-width row below the bar. */
@@ -182,7 +190,7 @@ body {
     transition: max-height 0.25s ease;
   }
   .blog-nav.nav-open .nav-links {
-    max-height: 360px;
+    max-height: 440px;
     margin-top: 12px;
   }
   .blog-nav .nav-links a {

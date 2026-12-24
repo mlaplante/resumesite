@@ -43,6 +43,7 @@ After 2026-08-12 this focus lapses; revert to general technical deep-dive conten
 - Write in first person from Michael's perspective
 - Focus on the "why" — what problem was being solved and why the approach was chosen
 - Include code snippets where they illustrate interesting decisions
+- Tag every code block with its language. Use `kql` for Sentinel and Defender queries and `spl` for Splunk searches, one query per block: `/hunts` collects blocks with those tags. Tag a pseudo-query `plaintext`
 - Keep it concise: 500-1000 words
 - Use a conversational but professional tone
 - File naming: `YYYY-MM-DD-descriptive-slug.md`

@@ -1,0 +1,608 @@
+---
+// Hunt library: every KQL and SPL query from the published posts on one
+// searchable page. The queries are extracted from the post Markdown at build
+// time (utils/hunts.ts), so there is no second copy to maintain.
+import { render } from 'astro:content';
+import { Code } from 'astro:components';
+import BlogLayout from '../layouts/BlogLayout.astro';
+import Breadcrumbs from '../components/Breadcrumbs.astro';
+import { SITE_URL } from '../config';
+import { getSortedPosts } from '../utils/posts';
+import { formatDateShort } from '../utils/format';
+import { extractHunts, extractCves } from '../utils/hunts';
+import { safeJsonLd, breadcrumbList } from '../utils/schema';
+
+const LANG_LABEL = { kql: 'KQL', spl: 'SPL' } as const;
+// Shiki's names for the same two languages.
+const SHIKI_LANG = { kql: 'kusto', spl: 'splunk' } as const;
+
+const posts = await getSortedPosts();
+const perPost = await Promise.all(
+  posts.map(async (post) => {
+    const { hunts, headingCount } = extractHunts(post.body ?? '');
+    if (hunts.length === 0) return [];
+    // Pair each query with the id Astro gave its heading. If the two heading
+    // counts ever disagree, link to the top of the post, not a wrong section.
+    const { headings } = await render(post);
+    const paired = headings.length === headingCount;
+    const cves = extractCves(post.body ?? '');
+    return hunts.map((hunt, i) => {
+      const section = paired ? headings[hunt.headingIndex] : undefined;
+      return {
+        ...hunt,
+        id: `${post.id}-q${i + 1}`,
+        title: section?.text || hunt.heading || post.data.title,
+        url: `/blog/${post.id}/${section ? `#${section.slug}` : ''}`,
+        post,
+        cves,
+        lineCount: hunt.query.split('\n').length,
+      };
+    });
+  }),
+);
+const hunts = perPost.flat();
+const postCount = perPost.filter((list) => list.length > 0).length;
+
+function countBy(values: string[]): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => a.localeCompare(b));
+}
+const langs = countBy(hunts.map((h) => h.lang)) as ['kql' | 'spl', number][];
+const sourceGroups = [
+  { label: 'KQL tables', options: countBy(hunts.filter((h) => h.lang === 'kql').flatMap((h) => h.sources)) },
+  { label: 'Splunk indexes', options: countBy(hunts.filter((h) => h.lang === 'spl').flatMap((h) => h.sources)) },
+].filter((group) => group.options.length > 0);
+const topics = countBy(hunts.flatMap((h) => h.post.data.tags));
+
+const breadcrumbSchema = safeJsonLd(breadcrumbList([
+  { name: 'Home', item: SITE_URL },
+  { name: 'Hunts', item: `${SITE_URL}/hunts/` },
+]));
+---
+
+<BlogLayout
+  title="Hunt Library"
+  description="KQL and SPL threat hunting queries from the blog, searchable by product, CVE, and log source. Each one links to the post that explains it."
+>
+  <Fragment slot="head">
+    <script type="application/ld+json" set:html={breadcrumbSchema} />
+  </Fragment>
+  <div class="hunts-wrapper">
+    <Breadcrumbs crumbs={[{ name: 'Home', href: '/' }, { name: 'Hunts' }]} />
+    <h1>Hunt library</h1>
+    <p class="hunts-intro">
+      {hunts.length} KQL and SPL queries from {postCount} blog posts. Each one links to the post that explains it.
+    </p>
+
+    <p class="hunts-note" role="note">
+      <strong>These are starting points, not tested detections.</strong>{' '}
+      They appear exactly as published and haven't been run against real logs. Change the
+      IP addresses, index names, fields, and thresholds to match your environment before you rely on a result.
+    </p>
+
+    <div class="hunts-controls" role="search" aria-label="Hunt library">
+      <input
+        type="search"
+        id="hunt-search"
+        placeholder="Search by product, CVE, table, or command"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        aria-label="Search all queries"
+      />
+      <div class="hunts-filters">
+        <div class="lang-filter" role="group" aria-label="Filter by query language">
+          <button type="button" class="lang-btn active" data-lang="all" aria-pressed="true">All</button>
+          {langs.map(([lang, count]) => (
+            <button type="button" class="lang-btn" data-lang={lang} aria-pressed="false">
+              {LANG_LABEL[lang]} ({count})
+            </button>
+          ))}
+        </div>
+        <label class="hunt-select">
+          <span>Log source</span>
+          <select id="hunt-source">
+            <option value="">Any</option>
+            {sourceGroups.map((group) => (
+              <optgroup label={group.label}>
+                {group.options.map(([name, count]) => <option value={name}>{name} ({count})</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <label class="hunt-select">
+          <span>Topic</span>
+          <select id="hunt-topic">
+            <option value="">Any</option>
+            {topics.map(([tag, count]) => <option value={tag}>{tag.replace(/-/g, ' ')} ({count})</option>)}
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="hunts-status">
+      <p id="hunt-status" role="status" aria-live="polite">{hunts.length} queries</p>
+      <div class="hunts-status-actions">
+        <button type="button" class="text-btn" id="hunt-clear" hidden>Clear filters</button>
+        <button type="button" class="text-btn" id="hunt-toggle" aria-pressed="false">Expand all</button>
+      </div>
+    </div>
+
+    <ol class="hunt-list" id="hunt-list">
+      {hunts.map((hunt) => (
+        <li
+          class="hunt-card"
+          id={hunt.id}
+          data-lang={hunt.lang}
+          data-sources={hunt.sources.join('|')}
+          data-topics={hunt.post.data.tags.join('|')}
+        >
+          <p class="hunt-meta">
+            <span class="hunt-lang">{LANG_LABEL[hunt.lang]}</span>
+            {hunt.sources.map((source) => <span class="hunt-source">{source}</span>)}
+            <span class="hunt-untested">Untested</span>
+          </p>
+          <h2 id={`${hunt.id}-title`}><a href={`#${hunt.id}`}>{hunt.title}</a></h2>
+          {hunt.lead && <p class="hunt-lead">{hunt.lead}</p>}
+          <details class="hunt-query">
+            <summary>Show query <span class="hunt-lines">({hunt.lineCount} lines)</span></summary>
+            <Code
+              code={hunt.query}
+              lang={SHIKI_LANG[hunt.lang]}
+              themes={{ light: 'github-light', dark: 'github-dark-default' }}
+              wrap
+            />
+          </details>
+          <div class="hunt-footer">
+            <button type="button" class="hunt-copy" aria-describedby={`${hunt.id}-title`}>Copy query</button>
+            <p class="hunt-origin">
+              From <a href={hunt.url}>{hunt.post.data.title}</a>,{' '}
+              <time datetime={hunt.post.data.date.toISOString()}>{formatDateShort(hunt.post.data.date)}</time>
+              {hunt.cves.length > 0 && <span class="hunt-cves">{hunt.cves.join(', ')}</span>}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ol>
+    <p class="hunts-empty" id="hunt-empty" hidden>
+      Try fewer words, or clear the filters.
+    </p>
+  </div>
+</BlogLayout>
+
+<style>
+  .hunts-wrapper {
+    max-width: 900px;
+    margin: 0 auto;
+  }
+
+  .hunts-wrapper h1 {
+    font-family: var(--display-font);
+    letter-spacing: -0.02em;
+  }
+
+  .hunts-intro {
+    font-size: 16px;
+    color: var(--text-muted);
+    margin-bottom: 20px;
+  }
+
+  .hunts-note {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text);
+    background: rgba(226, 163, 60, 0.12);
+    border-left: 3px solid var(--signal);
+    border-radius: 0 6px 6px 0;
+    padding: 14px 18px;
+    margin-bottom: 28px;
+  }
+
+  #hunt-search {
+    width: 100%;
+    padding: 12px 16px;
+    font-family: var(--body-font);
+    /* 16px keeps iOS from zooming the page when the field takes focus. */
+    font-size: 16px;
+    border: 1px solid #c9d2de;
+    border-radius: 8px;
+    background: var(--card-bg);
+    color: var(--text);
+  }
+
+  #hunt-search::placeholder {
+    color: var(--text-muted);
+  }
+
+  .hunts-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 14px 16px;
+    margin-top: 16px;
+  }
+
+  .lang-filter {
+    display: flex;
+    gap: 8px;
+  }
+
+  .lang-btn {
+    font-family: var(--body-font);
+    font-size: 13px;
+    font-weight: 500;
+    min-height: 40px;
+    padding: 6px 16px;
+    border: 1px solid #c9d2de;
+    border-radius: 100px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .lang-btn.active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper);
+  }
+
+  .hunt-select {
+    flex: 1 1 200px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .hunt-select span {
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  .hunt-select select {
+    width: 100%;
+    min-height: 40px;
+    padding: 6px 10px;
+    font-family: var(--body-font);
+    font-size: 16px;
+    border: 1px solid #c9d2de;
+    border-radius: 8px;
+    background: var(--card-bg);
+    color: var(--text);
+  }
+
+  .hunts-status {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    min-height: 40px;
+    margin: 20px 0 12px;
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+
+  .hunts-status p { margin: 0; }
+
+  .hunts-status-actions {
+    display: flex;
+    gap: 18px;
+  }
+
+  .text-btn {
+    padding: 8px 0;
+    border: 0;
+    background: none;
+    font-family: var(--body-font);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--signal-deep);
+    cursor: pointer;
+  }
+
+  .text-btn:hover { text-decoration: underline; }
+
+  .hunt-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    /* minmax(0, …) lets a long unbroken token wrap inside the card instead of
+       stretching the page sideways on a phone. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .hunt-card {
+    background: var(--card-bg);
+    border: 1px solid rgba(70, 86, 110, 0.18);
+    border-radius: 8px;
+    padding: 20px 22px;
+    /* Clears the sticky nav when a link lands on a card. */
+    scroll-margin-top: 80px;
+  }
+
+  .hunt-card:target { border-color: var(--signal); }
+
+  .hunt-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 0 0 10px;
+    font-family: var(--mono-font);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .hunt-lang {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .hunt-source { overflow-wrap: anywhere; }
+
+  .hunt-untested {
+    margin-left: auto;
+    color: var(--signal-deep);
+  }
+
+  .hunt-card h2 {
+    font-family: var(--display-font);
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    margin: 0 0 6px;
+  }
+
+  .hunt-card h2 a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .hunt-lead {
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--text-muted);
+    margin: 0 0 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .hunt-query summary {
+    padding: 8px 0;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--signal-deep);
+    cursor: pointer;
+  }
+
+  .hunt-lines {
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+
+  .hunt-query :global(pre) {
+    margin: 4px 0 8px;
+    padding: 16px;
+    font-family: var(--mono-font);
+    font-size: 13px;
+    line-height: 1.6;
+    border: 1px solid rgba(70, 86, 110, 0.18);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+  }
+
+  .hunt-footer {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    margin-top: 8px;
+  }
+
+  .hunt-copy {
+    flex-shrink: 0;
+    min-width: 104px;
+    min-height: 40px;
+    padding: 6px 14px;
+    font-family: var(--body-font);
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid #c9d2de;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .hunt-copy:hover { border-color: var(--signal-deep); }
+
+  .hunt-origin {
+    margin: 0;
+    padding-top: 9px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-muted);
+  }
+
+  .hunt-origin a {
+    color: var(--text);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .hunt-cves {
+    display: block;
+    font-family: var(--mono-font);
+    font-size: 12px;
+  }
+
+  .hunts-empty {
+    font-size: 15px;
+    color: var(--text-muted);
+    padding: 32px 0;
+  }
+
+  [hidden] { display: none !important; }
+
+  @media (max-width: 480px) {
+    .hunt-card { padding: 18px 16px; }
+    .hunt-footer { flex-direction: column; gap: 4px; }
+  }
+
+  :global([data-theme='dark']) :is(#hunt-search, .hunt-select select, .lang-btn, .hunt-copy) { border-color: #3a4d6e; }
+  :global([data-theme='dark']) .lang-btn.active { background: var(--signal); border-color: var(--signal); color: var(--ink); }
+  :global([data-theme='dark']) .hunt-lang { background: var(--signal); color: var(--ink); }
+  :global([data-theme='dark']) :is(.text-btn, .hunt-query summary, .hunt-untested) { color: var(--signal); }
+  :global([data-theme='dark']) .hunt-copy:hover { border-color: var(--signal); }
+</style>
+
+<script>
+  import {
+    EMPTY_FILTER,
+    describeHunts,
+    filterFromParams,
+    filterToSearch,
+    matchesHunt,
+    type HuntFilter,
+  } from '../utils/huntSearch';
+
+  const search = document.getElementById('hunt-search') as HTMLInputElement;
+  const source = document.getElementById('hunt-source') as HTMLSelectElement;
+  const topic = document.getElementById('hunt-topic') as HTMLSelectElement;
+  const langButtons = [...document.querySelectorAll<HTMLButtonElement>('.lang-btn')];
+  const status = document.getElementById('hunt-status') as HTMLElement;
+  const empty = document.getElementById('hunt-empty') as HTMLElement;
+  const clear = document.getElementById('hunt-clear') as HTMLButtonElement;
+  const toggle = document.getElementById('hunt-toggle') as HTMLButtonElement;
+
+  const list = (value: string | undefined) => (value ? value.split('|') : []);
+
+  // Every card is already in the page, so it doubles as the search index: the
+  // haystack is the card's own text (query included) plus its post's tags.
+  const cards = [...document.querySelectorAll<HTMLElement>('.hunt-card')].map((el) => {
+    const topics = list(el.dataset.topics);
+    return {
+      el,
+      details: el.querySelector('details') as HTMLDetailsElement,
+      lang: el.dataset.lang ?? '',
+      sources: list(el.dataset.sources),
+      topics,
+      haystack: [
+        ...['.hunt-meta', 'h2', '.hunt-lead', 'pre', '.hunt-origin'].map(
+          (part) => el.querySelector(part)?.textContent ?? '',
+        ),
+        ...topics,
+        ...topics.map((t) => t.replace(/-/g, ' ')),
+      ]
+        .join('\n')
+        .replace(/\s+/g, ' ')
+        .toLowerCase(),
+    };
+  });
+
+  let lang = 'all';
+
+  function currentFilter(): HuntFilter {
+    return { q: search.value, lang, source: source.value, topic: topic.value };
+  }
+
+  function setLang(next: string) {
+    lang = next;
+    for (const btn of langButtons) {
+      const on = btn.dataset.lang === next;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  function render(filter: HuntFilter) {
+    let shown = 0;
+    for (const card of cards) {
+      const match = matchesHunt(card, filter);
+      card.el.hidden = !match;
+      if (match) shown++;
+    }
+    status.textContent = describeHunts(shown, cards.length);
+    empty.hidden = shown > 0;
+    toggle.hidden = shown === 0;
+    clear.hidden = filterToSearch(filter) === '';
+  }
+
+  function update() {
+    const filter = currentFilter();
+    render(filter);
+    history.replaceState(null, '', `${location.pathname}${filterToSearch(filter)}`);
+  }
+
+  function setControls(filter: HuntFilter) {
+    search.value = filter.q;
+    // An unknown value leaves a <select> blank, so fall back to "Any".
+    source.value = filter.source;
+    if (source.selectedIndex < 0) source.value = '';
+    topic.value = filter.topic;
+    if (topic.selectedIndex < 0) topic.value = '';
+    setLang(filter.lang);
+  }
+
+  search.addEventListener('input', update);
+  source.addEventListener('change', update);
+  topic.addEventListener('change', update);
+  for (const btn of langButtons) {
+    btn.addEventListener('click', () => {
+      setLang(btn.dataset.lang ?? 'all');
+      update();
+    });
+  }
+  clear.addEventListener('click', () => {
+    setControls(EMPTY_FILTER);
+    update();
+    search.focus();
+  });
+
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-pressed') !== 'true';
+    toggle.setAttribute('aria-pressed', String(open));
+    toggle.textContent = open ? 'Collapse all' : 'Expand all';
+    for (const card of cards) card.details.open = open;
+  });
+
+  document.getElementById('hunt-list')?.addEventListener('click', async (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('.hunt-copy');
+    const card = button?.closest('.hunt-card');
+    const pre = card?.querySelector('pre');
+    if (!button || !card || !pre) return;
+    try {
+      await navigator.clipboard.writeText(pre.textContent ?? '');
+      button.textContent = 'Copied';
+    } catch {
+      // No clipboard access: open the query and select it, ready to copy.
+      (card.querySelector('details') as HTMLDetailsElement).open = true;
+      getSelection()?.selectAllChildren(pre);
+      button.textContent = 'Selected';
+    }
+    setTimeout(() => {
+      button.textContent = 'Copy query';
+    }, 2000);
+  });
+
+  setControls(filterFromParams(new URLSearchParams(location.search)));
+  render(currentFilter());
+
+  // A link straight to one query opens it.
+  function openTarget() {
+    const card = cards.find((c) => c.el.id === decodeURIComponent(location.hash.slice(1)));
+    if (!card || card.el.hidden) return;
+    card.details.open = true;
+    card.el.scrollIntoView();
+  }
+  openTarget();
+  addEventListener('hashchange', openTarget);
+</script>
