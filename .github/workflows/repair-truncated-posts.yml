@@ -47,6 +47,10 @@ jobs:
       # Actions are pinned to full commit SHAs so a moved/compromised tag
       # can't inject code into a workflow that holds `contents: write`.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Keep the write token out of .git/config, where every later step
+          # could read it. The PR step authenticates its own push.
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -106,7 +110,9 @@ jobs:
           git checkout -b "$BRANCH"
           git add blog-src/src/content/posts/
           git commit -m "fix(blog): restore endings on $COUNT truncated posts"
-          git push -u origin "$BRANCH"
+          # Reads GH_TOKEN from this step's env; nothing is written to disk.
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+            push -u origin "$BRANCH"
 
           # Filenames come from git, not from model output, so they're safe to list.
           # Built with a loop rather than sed, whose `s|$|...|` trips shellcheck SC2016.
