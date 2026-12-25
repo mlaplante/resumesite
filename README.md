@@ -87,6 +87,7 @@ resumesite/
 ├── worker/                         # Cloudflare Worker for /api/contact
 │   ├── index.ts                    # Router
 │   ├── api/contact.ts              # Contact form handler (D1 + Turnstile + ForwardEmail)
+│   ├── api/health.ts               # Yes/no check of the form's setup, for uptime monitors
 │   └── schema.sql                  # D1 table + indexes
 ├── scripts/                        # AI blog draft generators
 │   ├── lib/blog-post.js            # Shared mode/dedupe/frontmatter logic

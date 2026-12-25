@@ -1,4 +1,5 @@
 import { handleContact } from './api/contact';
+import { handleHealth } from './api/health';
 import { dispatchBlogDraft } from './cron/blog-dispatch';
 
 export interface Env {
@@ -66,6 +67,11 @@ export default {
       if (request.method === 'POST') return handleContact(request, env, ctx);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ALLOW_HEADERS });
       return new Response('Method not allowed', { status: 405, headers: ALLOW_HEADERS });
+    }
+
+    if (url.pathname === '/api/health') {
+      if (request.method === 'GET' || request.method === 'HEAD') return handleHealth(env);
+      return new Response('Method not allowed', { status: 405, headers: { ...ALLOW_HEADERS, Allow: 'GET, HEAD' } });
     }
 
     const response = await env.ASSETS.fetch(request);
