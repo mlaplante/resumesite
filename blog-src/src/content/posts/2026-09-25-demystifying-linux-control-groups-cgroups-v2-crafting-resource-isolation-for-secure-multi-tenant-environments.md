@@ -80,11 +80,11 @@ echo 268435456 | sudo tee /sys/fs/cgroup/my_tenant_group/memory.max
 # 268435456 bytes = 256 MB
 ```
 
-We can also set a "memory high" limit, which acts as a soft limit. When memory usage exceeds `memory.high`, the kernel will try to reclaim memory from the cgroup.
+We can also set a "memory high" limit, which acts as a soft limit. When memory usage exceeds `memory.high`, the kernel throttles the processes in the cgroup and puts them under heavy reclaim pressure, but it never invokes the OOM killer for this limit.
 
 ```bash
-echo 214748364 | sudo tee /sys/fs/cgroup/my_tenant_group/memory.high
-# 214748364 bytes = 200 MB
+echo 209715200 | sudo tee /sys/fs/cgroup/my_tenant_group/memory.high
+# 209715200 bytes = 200 MB
 ```
 
 ### Step 4: Assign a Process to the cgroup
@@ -98,10 +98,10 @@ import time
 
 # Allocate a large list of integers
 data = []
-for i in range(10 * 1024 * 1024): # Approx 80MB per 10M integers
+for i in range(10 * 1024 * 1024): # About 400 MB in total: each integer costs a list slot plus an int object
     data.append(i)
     if len(data) % (1024 * 1024) == 0:
-        print(f"Allocated {len(data) / (1024 * 1024):.0f} MB...")
+        print(f"Allocated {len(data) / (1024 * 1024):.0f}M integers...")
         time.sleep(0.1) # Give kernel time to react
 
 print("Finished allocation.")
@@ -109,16 +109,15 @@ while True:
     time.sleep(1) # Keep process alive
 ```
 
-Now, run this script and immediately move its PID to the cgroup:
+Now, run this script from inside the cgroup. Memory is charged to the cgroup a process is in when it allocates, and it isn't moved if the process migrates later, so the process has to join before it starts allocating:
 
 ```bash
-# In one terminal:
-python3 memory_hog.py &
-PID=$!
-echo "Memory hog PID: $PID"
+# Lift memory.high and disable swap for the group, so the script reaches memory.max
+echo max | sudo tee /sys/fs/cgroup/my_tenant_group/memory.high
+echo 0 | sudo tee /sys/fs/cgroup/my_tenant_group/memory.swap.max
 
-# In another terminal, or quickly after getting PID:
-sudo echo $PID | sudo tee /sys/fs/cgroup/my_tenant_group/cgroup.procs
+# The shell joins the cgroup first, then becomes the Python process
+sh -c 'echo $$ | sudo tee /sys/fs/cgroup/my_tenant_group/cgroup.procs; exec python3 memory_hog.py'
 ```
 
 Observe the behavior. The `memory_hog.py` script will try to allocate memory. Once it hits the `memory.max` limit (256MB), the kernel will kill the process (OOM kill) within that cgroup, preventing it from affecting other parts of the system.
@@ -149,23 +148,17 @@ echo '25000 100000' | sudo tee /sys/fs/cgroup/my_tenant_group/cpu.max
 
 Now, if you run a CPU-intensive task (e.g., `stress -c 1` or a tight loop calculation) within this cgroup, you'll observe its CPU usage being capped.
 
-To test this, run `stress` in the background and move it to the cgroup:
+To test this, start `stress` from inside the cgroup. It forks a worker process to do the work, and moving only the parent's PID afterwards would leave that worker uncapped:
 
 ```bash
-# In one terminal:
-stress -c 1 &
-PID=$!
-echo "Stress PID: $PID"
-
-# In another terminal:
-sudo echo $PID | sudo tee /sys/fs/cgroup/my_tenant_group/cgroup.procs
+sh -c 'echo $$ | sudo tee /sys/fs/cgroup/my_tenant_group/cgroup.procs; exec stress -c 1'
 ```
 
 You can then use `top` or `htop` to observe the CPU usage of the `stress` process, which should hover around 25%.
 
 ## I/O and Other Controllers
 
-cgroups v2 also offers controllers for I/O (`io`), network (`net_cls`, `net_prio`), and more. The principles remain the same: enable the controller at the parent, then configure the specific limits within the child cgroup.
+cgroups v2 also offers controllers for I/O (`io`), process counts (`pids`), CPU and memory-node placement (`cpuset`), and more. There is no network controller: v1's `net_cls` and `net_prio` have no direct equivalent in v2, where per-cgroup network policy is done with eBPF programs or iptables cgroup matching instead. For the controllers v2 does have, the principles remain the same: enable the controller at the parent, then configure the specific limits within the child cgroup.
 
 For example, to limit I/O bandwidth:
 
@@ -175,8 +168,8 @@ echo '+io' | sudo tee /sys/fs/cgroup/cgroup.subtree_control
 
 # Set I/O limits for a specific device (e.g., sda)
 # This limits read/write bytes per second
-# Format: <major>:<minor> <rbps> <wbps>
-echo "8:0 1048576 1048576" | sudo tee /sys/fs/cgroup/my_tenant_group/io.max
+# Format: <major>:<minor> rbps=<bytes> wbps=<bytes>
+echo "8:0 rbps=1048576 wbps=1048576" | sudo tee /sys/fs/cgroup/my_tenant_group/io.max
 # 8:0 typically refers to /dev/sda (check with 'lsblk -o MAJ:MIN,NAME')
 # 1048576 bytes/sec = 1 MB/sec
 ```

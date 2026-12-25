@@ -23,11 +23,11 @@ The primary motivation for this deep dive is security. Every layer of abstractio
 
 ## The Journey Begins: Bootstrapping the x86-64
 
-Our journey starts with the boot process. When an x86-64 machine powers on, it begins execution in 16-bit real mode. Our first task is to transition to 64-bit long mode, where the real work can begin.
+Our journey starts with the boot process. When an x86-64 machine powers on, it begins execution in 16-bit real mode. On a legacy BIOS boot, our first task is to transition to 64-bit long mode, where the real work can begin.
 
 ### Step 1: The Bootloader (BIOS/UEFI)
 
-The BIOS (or UEFI) loads the first 512 bytes of our boot sector into memory address `0x7c00`. This is where our bootloader lives. We'll use assembly for this critical piece.
+The BIOS loads the 512-byte boot sector into memory address `0x7c00`. This is where our bootloader lives. UEFI works differently: it loads a PE32+ executable from the EFI System Partition and starts it in long mode, so the code below is for BIOS boot (or a UEFI machine's legacy mode, where it still has one). We'll use assembly for this critical piece.
 
 ```assembly
 ; bootloader.asm
@@ -51,7 +51,9 @@ start:
     mov cl, 2       ; Sector 2 (our kernel starts after bootloader)
     mov dh, 0       ; Head 0
     mov dl, 0x80    ; Drive number (e.g., first hard disk)
-    mov bx, 0x1000  ; ES:BX -> buffer address (0x1000:0)
+    mov bx, 0x1000
+    mov es, bx
+    xor bx, bx      ; ES:BX -> buffer address (0x1000:0 = 0x10000)
     int 0x13        ; BIOS disk interrupt
     jc error_disk_read ; Handle error
 
@@ -80,14 +82,14 @@ protected_mode_start:
     ; Global Descriptor Table (GDT)
 gdt_start:
     dq 0 ; Null descriptor
-CODE_SEG equ gdt_start - $$ + 8
+CODE_SEG equ $ - gdt_start
     dw 0xFFFF    ; Limit (0-15)
     dw 0x0000    ; Base (0-15)
     db 0x00      ; Base (16-23)
     db 10011010b ; Access byte (present, ring 0, code, read/exec)
-    db 11001111b ; Flags (4K granularity, 32-bit, long mode) & Limit (16-19)
+    db 11001111b ; Flags (4K granularity, 32-bit; long mode bit clear) & Limit (16-19)
     db 0x00      ; Base (24-31)
-DATA_SEG equ gdt_start - $$ + 16
+DATA_SEG equ $ - gdt_start
     dw 0xFFFF
     dw 0x0000
     db 0x00
@@ -105,7 +107,7 @@ TIMES 510 - ($ - $$) db 0
 dw 0xAA55
 ```
 
-This snippet is highly simplified. A real bootloader would handle disk I/O more robustly, set up paging structures (PML4, PDPT, PD, PT) for 64-bit memory management, and then jump to our C kernel.
+This snippet is highly simplified, and it won't assemble until you write the `error_disk_read` and `enable_long_mode_and_jump_to_kernel` routines it refers to. A real bootloader would handle disk I/O more robustly, set up paging structures (PML4, PDPT, PD, PT) for 64-bit memory management, and then jump to our C kernel.
 
 ### Step 2: The Kernel Entry Point (C)
 
@@ -153,15 +155,16 @@ To compile this, you'd use a cross-compiler (e.g., `x86_64-elf-gcc`).
 
 ```bash
 # Compile kernel.c without standard libraries and specific entry point
-x86_64-elf-gcc -c kernel.c -o kernel.o -std=gnu99 -ffreestanding -O2 -Wall -Wextra
+x86_64-elf-gcc -c kernel.c -o kernel.o -std=gnu99 -ffreestanding -O2 -Wall -Wextra -ffunction-sections
 
 # Link the kernel
-x86_64-elf-ld -T linker.ld -o kernel.bin kernel.o
+# --oformat binary writes raw code; without it, kernel.bin is an ELF file
+x86_64-elf-ld -T linker.ld --oformat binary -o kernel.bin kernel.o
 
 # linker.ld (example)
 ENTRY(kernel_main)
 SECTIONS {
-    .text 0x10000 : { *(.text) }
+    .text 0x10000 : { *(.text.kernel_main) *(.text .text.*) } /* kernel_main must come first */
     .rodata : { *(.rodata) }
     .data : { *(.data) }
     .bss : { *(.bss) }

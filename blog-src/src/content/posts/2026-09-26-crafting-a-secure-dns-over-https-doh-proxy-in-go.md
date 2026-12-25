@@ -22,7 +22,7 @@ Our DoH proxy will perform the following steps:
 
 1.  **Listen for incoming DNS queries:** We'll primarily focus on UDP port 53 for traditional DNS queries, but extending it to TCP is a minor change.
 2.  **Parse the DNS query:** Extract the domain name and query type.
-3.  **Construct a DoH request:** Format the DNS query into an HTTPS GET request.
+3.  **Construct a DoH request:** Wrap the DNS query in an HTTPS POST request.
 4.  **Send the DoH request to an upstream resolver:** We'll use a public DoH resolver like Cloudflare or Google.
 5.  **Receive and parse the DoH response:** Extract the DNS response.
 6.  **Send the DNS response back to the client:** Relay the answer over UDP.
@@ -36,6 +36,7 @@ First, initialize a new Go module:
 ```bash
 mkdir doh-proxy && cd doh-proxy
 go mod init doh-proxy
+go get github.com/miekg/dns
 ```
 
 ## The DoH Client Component
@@ -52,8 +53,6 @@ import (
 	"io/ioutil"
 	"net/http"
 	"time"
-
-	"github.com/miekg/dns"
 )
 
 // DoHClient represents a client for making DoH requests.
@@ -133,19 +132,18 @@ Now we'll build the UDP server that listens for traditional DNS queries and uses
 package main
 
 import (
-	"fmt"
 	"log"
 	"net"
-	"os"
-	"time"
 
 	"doh-proxy/dohclient" // Our custom DoH client package
 	"github.com/miekg/dns"
 )
 
 const (
-	listenAddr  = ":53" // Listen on UDP port 53
-	upstreamDoH = "https://cloudflare-dns.com/dns-query" // Cloudflare's DoH endpoint
+	listenAddr = ":53" // Listen on UDP port 53
+	// Cloudflare's DoH endpoint by IP address. With a hostname here, the proxy would have to
+	// ask itself for that name once the system's DNS points at it.
+	upstreamDoH = "https://1.1.1.1/dns-query"
 )
 
 func main() {
@@ -174,8 +172,12 @@ func main() {
 			continue
 		}
 
+		// Copy the query: the next read reuses buffer while this goroutine is still running
+		query := make([]byte, n)
+		copy(query, buffer[:n])
+
 		// Process the DNS query in a goroutine to handle concurrent requests
-		go handleDNSQuery(conn, clientAddr, buffer[:n], doHClient)
+		go handleDNSQuery(conn, clientAddr, query, doHClient)
 	}
 }
 
@@ -232,10 +234,11 @@ func sendErrorResponse(conn *net.UDPConn, clientAddr *net.UDPAddr, originalQuery
 To run the proxy:
 
 ```bash
-go run .
+go build .
+sudo ./doh-proxy # port 53 needs root or CAP_NET_BIND_SERVICE on Linux
 ```
 
-You should see output similar to: `DoH proxy listening on :53, upstream: https://cloudflare-dns.com/dns-query`
+You should see output similar to: `DoH proxy listening on :53, upstream: https://1.1.1.1/dns-query`
 
 Now, you can test it by configuring your system's DNS to point to the IP address where your proxy is running (e.g., `127.0.0.1` if running locally).
 

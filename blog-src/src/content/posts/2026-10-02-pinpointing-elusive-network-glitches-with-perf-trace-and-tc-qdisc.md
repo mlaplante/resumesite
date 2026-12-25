@@ -26,19 +26,19 @@ Let's say we suspect packets are being dropped *within* the kernel before they e
 
 ### Tracing Packet Drops and Delays
 
-We can use `perf trace` to monitor various network-related tracepoints. A good starting point for outbound traffic is looking at `net` events:
+We can use `perf trace` to watch various network-related tracepoints live. To capture them for later analysis, we record the same tracepoints with `perf record`, because `perf trace -o` writes plain text that `perf script` can't read. A good starting point for outbound traffic is looking at `net` events:
 
 ```bash
-# Start perf trace in the background, capturing network events
+# Record network events on all CPUs (-a) in the background
 # We're interested in 'net' events, specifically those related to 'dev_queue' and 'xmit'
 # -e net:net_dev_queue: This tracepoint fires when a packet is enqueued to a device's transmit queue.
-# -e net:net_dev_xmit: This tracepoint fires when a packet is handed to the device driver for transmission.
+# -e net:net_dev_xmit: This tracepoint fires after a packet is handed to the device driver, and rc is the driver's answer.
 # -o perf.data: Store output to a file for later analysis.
-sudo perf trace -e net:net_dev_queue,net:net_dev_xmit -o perf.data &
+sudo perf record -a -e net:net_dev_queue,net:net_dev_xmit -o perf.data &
 PERF_PID=$!
 ```
 
-Now, while this is running, try to reproduce your intermittent issue. Once you've observed the problem, stop `perf trace`:
+Now, while this is running, try to reproduce your intermittent issue. Once you've observed the problem, stop the recording:
 
 ```bash
 sudo kill $PERF_PID
@@ -48,13 +48,13 @@ sudo perf script -i perf.data | less
 The output can be extensive, but you'll see lines like:
 
 ```
-           <...>-7390  [002] 10043.123456: net:net_dev_queue: dev=eth0 skbaddr=0xffff88810c3f0000 len=64 proto=0x0800
-           <...>-7390  [002] 10043.123460: net:net_dev_xmit: dev=eth0 skbaddr=0xffff88810c3f0000 len=64 proto=0x0800
+            curl  7390 [002] 10043.123456: net:net_dev_queue: dev=eth0 skbaddr=0xffff88810c3f0000 len=64
+            curl  7390 [002] 10043.123460: net:net_dev_xmit: dev=eth0 skbaddr=0xffff88810c3f0000 len=64 rc=0
 ```
 
 This shows a packet being enqueued and then transmitted. If you see `net_dev_queue` but *no corresponding `net_dev_xmit`* for a given `skbaddr` (SKB address, which identifies a specific packet buffer in the kernel), it suggests the packet was dropped *after* being enqueued but *before* being handed to the driver. This is a strong indicator of a full transmit queue.
 
-For inbound traffic, you might look at `net:netif_receive_skb` or `net:napi_gro_receive` to see when packets are received by the driver and processed by NAPI.
+For inbound traffic, you might look at `net:netif_receive_skb` or `net:napi_gro_receive_entry` to see when packets are received by the driver and processed by NAPI.
 
 **Actionable Takeaway:** Use `perf trace -e <tracepoint_group>:<tracepoint_name>` to pinpoint where packets are being dropped or delayed within the kernel. Start with broad `net:` tracepoints and narrow down as you gain insight.
 
@@ -78,7 +78,8 @@ You'll get output similar to this:
 qdisc fq_codel 0: root refcnt 2 limit 10240p flows 1024 quantum 1514 target 5.0ms interval 100.0ms memory_limit 32Mb ecn
  Sent 123456789 bytes 1234567 packets (dropped 0, overlimits 0 requeues 0)
  backlog 0b 0p requeues 0
-  maxpacket 1514 drop_count 0 ecn_mark 0 new_flow_count 1234 flows_plimit 0
+  maxpacket 1514 drop_overlimit 0 new_flow_count 1234 ecn_mark 0
+  new_flows_len 0 old_flows_len 0
 ```
 
 The `dropped` counter under `Sent` is crucial. If this number is increasing during your intermittent issue, it directly confirms that packets are being dropped by the qdisc *before* they even reach the NIC driver. The `overlimits` counter can also indicate congestion.
@@ -93,10 +94,10 @@ For example, to add a 100ms delay to all outbound packets on `eth0`:
 sudo tc qdisc add dev eth0 root netem delay 100ms
 ```
 
-To add 1% packet loss:
+To add 1% packet loss (`replace` instead of `add`, because the delay rule above already occupies the root qdisc):
 
 ```bash
-sudo tc qdisc add dev eth0 root netem loss 1%
+sudo tc qdisc replace dev eth0 root netem loss 1%
 ```
 
 **Crucially, remember to remove these rules after testing:**
@@ -126,9 +127,9 @@ Let's revisit our microservice with the intermittent latency spikes.
 1.  **Initial Observation:** Monitoring shows occasional 500ms latency spikes to the database. `ping` is fine.
 2.  **Hypothesis:** Could be kernel-level packet drops on the microservice's outbound interface, causing retransmissions.
 3.  **`perf trace` Investigation:**
-    *   Start `sudo perf trace -e net:net_dev_queue,net:net_dev_xmit -o perf.data &`
+    *   Start `sudo perf record -a -e net:net_dev_queue,net:net_dev_xmit -o perf.data &`
     *   Reproduce the latency spike.
-    *   Stop `perf trace` and analyze `perf script -i perf.data`.
+    *   Stop the recording and analyze it with `perf script -i perf.data`.
     *   **Finding:** You observe instances where `net:net_dev_queue` appears for database-bound packets, but no corresponding `net:net_dev_xmit` shortly after. This points to drops *within* the qdisc.
 4.  **`tc qdisc` Validation:**
     *   Start `watch -n 1 'tc -s qdisc show dev eth0'` (assuming `eth0` is the outbound interface).
@@ -139,10 +140,10 @@ Let's revisit our microservice with the intermittent latency spikes.
     *   Is the underlying NIC driver struggling?
     *   Is the CPU overloaded, preventing the kernel from processing the network stack fast enough?
 6.  **Potential Solution/Mitigation:**
-    *   **Tune `tc qdisc`:** Experiment with different qdiscs or adjust parameters. For example, `fq_codel` is generally good for latency-sensitive traffic. You might increase the `limit` for `pfifo_fast` or adjust `target` for `fq_codel`.
+    *   **Tune `tc qdisc`:** Experiment with different qdiscs or adjust parameters. For example, `fq_codel` is generally good for latency-sensitive traffic. You might increase the interface's `txqueuelen`, which sets the queue length for `pfifo_fast`, or adjust `target` for `fq_codel`.
         ```bash
         # Example: Increase pfifo_fast length (use with caution, can increase bufferbloat)
-        # sudo tc qdisc replace dev eth0 root pfifo_fast limit 1000
+        # sudo ip link set dev eth0 txqueuelen 2000
         # Example: Replace with fq_codel if not already in use
         # sudo tc qdisc replace dev eth0 root fq_codel
         ```

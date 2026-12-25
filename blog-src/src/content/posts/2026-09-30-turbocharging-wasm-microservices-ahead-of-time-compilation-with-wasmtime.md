@@ -28,7 +28,7 @@ The compilation step (step 3) is often the most time-consuming part of a cold st
 
 AOT compilation addresses this by shifting the compilation phase *before* the module is ever deployed or invoked. Instead of compiling the Wasm bytecode to native machine code at runtime, we perform this translation once, offline, and then deploy the pre-compiled native code alongside or instead of the original `.wasm` module.
 
-Wasmtime, a leading Wasm runtime, provides excellent support for AOT compilation. It can take a `.wasm` module and compile it into a platform-specific object file (`.o` on Linux/macOS, `.obj` on Windows) or even a shared library (`.so`, `.dylib`, `.dll`). This pre-compiled artifact can then be loaded much faster, as the expensive JIT compilation step is entirely skipped at runtime.
+Wasmtime, a leading Wasm runtime, provides excellent support for AOT compilation. It can take a `.wasm` module and compile it into a platform-specific pre-compiled artifact, by default a `.cwasm` file. This is Wasmtime's own format (an ELF file on every platform), not an object file or shared library that a linker or `dlopen` can use. This pre-compiled artifact can then be loaded much faster, as the expensive JIT compilation step is entirely skipped at runtime.
 
 ## Practical Example: AOT Compilation with Wasmtime
 
@@ -38,7 +38,7 @@ Let's walk through an example. Imagine we have a simple Wasm module written in R
 
 ```rust
 // src/lib.rs
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn greet(ptr: *mut u8, len: usize) -> *mut u8 {
     let name_bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
     let name = String::from_utf8_lossy(name_bytes);
@@ -58,7 +58,7 @@ pub extern "C" fn greet(ptr: *mut u8, len: usize) -> *mut u8 {
 }
 
 // A simple export to get the length of the string returned by greet
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn get_len(ptr: *mut u8) -> usize {
     let mut len = 0;
     unsafe {
@@ -77,7 +77,7 @@ rustup target add wasm32-unknown-unknown
 cargo build --target wasm32-unknown-unknown --release
 ```
 
-This will produce `target/wasm32-unknown-unknown/release/my_wasm_module.wasm`.
+With `crate-type = ["cdylib"]` set under `[lib]` in `Cargo.toml` (a plain library crate builds only an `.rlib`), this will produce `target/wasm32-unknown-unknown/release/my_wasm_module.wasm`.
 
 ### 2. AOT Compiling with Wasmtime
 
@@ -88,14 +88,14 @@ First, ensure you have `wasmtime` installed. If not, follow instructions on the 
 ```bash
 wasmtime compile \
   target/wasm32-unknown-unknown/release/my_wasm_module.wasm \
-  -o my_wasm_module.wasmtime.so
+  -o my_wasm_module.cwasm
 ```
 
-This command takes our `.wasm` file and outputs a shared library (`.so` on Linux). This shared library contains the native machine code for our Wasm module, pre-compiled.
+This command takes our `.wasm` file and outputs a `.cwasm` file. It contains the native machine code for our Wasm module, pre-compiled.
 
 ### 3. Loading and Running the AOT Module in a Host Application
 
-Now, our host application (e.g., a Rust microservice using Wasmtime) can load this pre-compiled module instead of the raw `.wasm` file.
+Now, our host application (e.g., a Rust microservice using Wasmtime) can load this pre-compiled module instead of the raw `.wasm` file. The host must use the same Wasmtime version, with compatible engine settings, as the CLI that compiled it; otherwise loading returns an error.
 
 ```rust
 // main.rs
@@ -107,10 +107,11 @@ fn main() -> Result<()> {
     let engine = Engine::new(Config::new().cranelift_opt_level(OptLevel::Speed))?;
     let mut store = Store::new(&engine, ());
 
-    // 2. Load the AOT compiled module (shared library)
+    // 2. Load the AOT compiled module
+    // Unsafe because Wasmtime trusts this file: only load artifacts you built yourself
     let start_load = Instant::now();
     let module = unsafe {
-        Module::from_file(&engine, "my_wasm_module.wasmtime.so")?
+        Module::deserialize_file(&engine, "my_wasm_module.cwasm")?
     };
     let load_duration = start_load.elapsed();
     println!("AOT Module loaded in: {:?}", load_duration);
@@ -138,7 +139,7 @@ fn main() -> Result<()> {
     let name = "Michael LaPlante";
     let name_bytes = name.as_bytes();
     let name_len = name_bytes.len();
-    let name_ptr = memory.data_mut(&mut store).len() as i32; // Simple allocation: append to end
+    let name_ptr = (memory.grow(&mut store, 1)? * 65536) as i32; // Simple allocation: add one 64 KiB page and use it
     memory.write(&mut store, name_ptr as usize, name_bytes)?;
 
     // 7. Call the Wasm function
@@ -159,13 +160,13 @@ fn main() -> Result<()> {
 }
 ```
 
-When you run this host application, you'll observe a significant difference in the "Module loaded in" duration between the AOT-compiled shared library and the raw `.wasm` file. The AOT version will be orders of magnitude faster because it bypasses the JIT compilation step.
+When you run this host application, you'll observe a significant difference in the "Module loaded in" duration between the AOT-compiled `.cwasm` file and the raw `.wasm` file. The AOT version will be orders of magnitude faster because it bypasses the JIT compilation step.
 
 ### Key Takeaways for Microservice Optimization:
 
 1.  **Reduce Cold Start Latency:** AOT compilation directly addresses the most significant contributor to Wasm microservice cold starts: JIT compilation. By pre-compiling, new instances can be brought online much faster.
 2.  **Predictable Performance:** It eliminates the variability introduced by runtime compilation, leading to more consistent startup times.
-3.  **Deployment Strategy:** You'll need to incorporate AOT compilation into your CI/CD pipeline. The `.wasm` module is compiled to a native shared library *before* deployment, and this native library is then packaged with your microservice.
+3.  **Deployment Strategy:** You'll need to incorporate AOT compilation into your CI/CD pipeline. The `.wasm` module is compiled to a `.cwasm` file *before* deployment, and this file is then packaged with your microservice.
 4.  **Platform Specificity:** AOT compiled modules are platform-specific. A module compiled for `x86_64-linux` will not run on `aarch64-macos`. This means you need to compile for each target platform you deploy to.
 5.  **Wasmtime's Role:** Wasmtime's `wasmtime compile` command and its ability to load pre-compiled modules are crucial for implementing this strategy effectively.
 

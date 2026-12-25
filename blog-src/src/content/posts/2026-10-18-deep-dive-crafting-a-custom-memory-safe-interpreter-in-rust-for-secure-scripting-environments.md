@@ -121,6 +121,9 @@ The parser takes the token stream from the lexer and builds a hierarchical repre
 
 ```rust
 // src/ast.rs
+use crate::lexer::Token;
+use crate::value::Value;
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Binary {
@@ -174,6 +177,9 @@ pub enum Stmt {
 }
 
 // src/parser.rs
+use crate::ast::Stmt;
+use crate::lexer::{Token, TokenType};
+
 pub struct Parser<'a> {
     tokens: &'a [Token],
     current: usize,
@@ -267,6 +273,8 @@ impl std::fmt::Display for Value {
 }
 
 // src/environment.rs
+use crate::lexer::Token;
+use crate::value::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::cell::RefCell;
@@ -322,7 +330,7 @@ impl Environment {
 // src/interpreter.rs
 use crate::ast::{Expr, Stmt};
 use crate::environment::Environment;
-use crate::lexer::Token;
+use crate::lexer::{Token, TokenType};
 use crate::value::Value;
 use std::rc::Rc;
 use std::cell::RefCell;
@@ -368,7 +376,8 @@ impl Interpreter {
                 self.execute_block(statements, Environment::new_enclosed(Rc::clone(&self.environment)))
             },
             Stmt::If { condition, then_branch, else_branch } => {
-                if self.is_truthy(&self.evaluate(condition)?) {
+                let test = self.evaluate(condition)?;
+                if self.is_truthy(&test) {
                     self.execute(*then_branch)?;
                 } else if let Some(else_stmt) = else_branch {
                     self.execute(*else_stmt)?;
@@ -376,7 +385,11 @@ impl Interpreter {
                 Ok(())
             },
             Stmt::While { condition, body } => {
-                while self.is_truthy(&self.evaluate(condition)?) {
+                loop {
+                    let test = self.evaluate(condition.clone())?; // Clone for repeated evaluation
+                    if !self.is_truthy(&test) {
+                        break;
+                    }
                     self.execute(*body.clone())?; // Clone for repeated execution
                 }
                 Ok(())
@@ -470,7 +483,7 @@ impl Interpreter {
 *   **`Value` Enum:** Our `Value` enum safely encapsulates different runtime types (numbers, strings, booleans, nil). Rust's enum ensures that only one variant is active at a time, preventing type confusion.
 *   **`Environment` and `Rc<RefCell<T>>`:** This is crucial for managing scopes and variable lookups.
     *   `Rc` (Reference Counted) allows multiple owners for the `Environment` (e.g., when a new block creates an enclosed environment, it needs to reference its parent). When the last `Rc` to an `Environment` is dropped, the memory is safely deallocated.
-    *   `RefCell` allows *interior mutability*. Since `Rc` provides immutable references by default, `RefCell` lets us mutate the `HashMap` inside the `Environment` even when we only have an `Rc` reference. Rust's borrow checker ensures that `RefCell` enforces borrowing rules at runtime (no multiple mutable borrows, no mutable/immutable conflicts). This makes global state or shared mutable state management safe.
+    *   `RefCell` allows *interior mutability*. Since `Rc` provides immutable references by default, `RefCell` lets us mutate the `HashMap` inside the `Environment` even when we only have an `Rc` reference. `RefCell` enforces Rust's borrowing rules at runtime rather than at compile time (no multiple mutable borrows, no mutable/immutable conflicts), and panics if code breaks them. This makes global state or shared mutable state management safe.
 *   **No Manual Memory Management:** All data structures (`Vec`, `HashMap`, `String`, `Box`, `Rc`, `RefCell`) are managed by Rust's ownership system. We don't call `malloc` or `free`; Rust handles it.
 
 ## The Security Benefits
