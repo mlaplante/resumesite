@@ -34,7 +34,7 @@ shortened; the pull request diff has them whole.
 **HARMFUL** Post leaves out that the flaw is reachable through the normal listener on 1521. The post treats separate HTTP, HTTPS and FTP ports as the exposure. The researchers reached the bug over the default SQL*Net listener on 1521, so a reader who only looks for the extra ports misses exposed databases. Source: <https://xint.io/blog/oracle24shell-remote-code-execution>
 
 ~~~diff
-+ Don't treat those extra ports as the whole exposure, though. [Xint's write-up](https://xint.io/blog/oracle24shell-remote-code-execution) reached the flaw through the ordi ...
++ Don't treat those extra ports as the whole exposure, though. [Xint's write-up](https://xint.io/blog/oracle24shell-remote-code-execution) reached the flaw through the ...
 ~~~
 
 **HARMFUL** Exposure scan leaves out port 1521. The sweep never looks at the default listener port, which is the path the researchers used, so an exposed database can come back with no hits. Source: <https://xint.io/blog/oracle24shell-remote-code-execution>
@@ -50,7 +50,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Treat any hit reachable from somewhere other than an admin network as a priority-one finding until the host is patched.
-+ ... network as a priority-one finding until the host is patched. Do the same for any unpatched database whose port 1521 is reachable from hosts that don't need it. The finger ...
++ ... network as a priority-one finding until the host is patched. Do the same for any unpatched database whose port 1521 is reachable from hosts that don't need it. The ...
 ~~~
 
 **HARMFUL** Port value 0 does not mean XML DB is unreachable. Setting or reading port 0 only concerns the dedicated port. The path through the 1521 listener stays open, so an all-zero result would be a false all-clear. _Medium confidence._ Source: <https://hivesecurity.gitlab.io/blog/oracle24shell-cve-2026-127507-xml-db-rce>
@@ -64,7 +64,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Cutting off the attack surface often doesn't, so do it first.
-+ Reducing the attack surface often doesn't, so do it first. For this bug that means two things: restrict port 1521 to trusted clients, and shut off the XML DB ports you do ...
++ Reducing the attack surface often doesn't, so do it first. For this bug that means two things: restrict port 1521 to trusted clients, and shut off the XML DB ports you ...
 ~~~
 
 **HARMFUL** Setting the XML DB ports to 0 is presented as enough on its own. A reader who runs the three SETxxxPORT(0) calls would believe the database is protected while it can still be attacked over 1521. _Medium confidence._ Source: <https://hivesecurity.gitlab.io/blog/oracle24shell-cve-2026-127507-xml-db-rce>
@@ -77,7 +77,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Wherever a listener has to stay up, lock it to your admin networks. On the host:
-+ Wherever a listener has to stay up, lock it to the networks that need it. Start with 1521: until you've patched, only application servers and DBA hosts should reach it. T ...
++ Wherever a listener has to stay up, lock it to the networks that need it. Start with 1521: until you've patched, only application servers and DBA hosts should reach it. ...
 ~~~
 
 **HARMFUL** Claim that turning off the ports removes the entire attack surface. XML DB is still reachable through the main listener after its own ports are set to 0, so the attack surface is reduced, not removed. _Medium confidence._ Source: <https://hivesecurity.gitlab.io/blog/oracle24shell-cve-2026-127507-xml-db-rce>
@@ -98,7 +98,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Any source outside that set talking to 8080, 2100, or 5500 on a database server needs an explanation.
-+ ... 80, 2100, or 5500 on a database server needs an explanation. So does any source talking to 1521 that isn't a known application server or DBA host, since this bug can be r ...
++ ... 80, 2100, or 5500 on a database server needs an explanation. So does any source talking to 1521 that isn't a known application server or DBA host, since this bug can be ...
 ~~~
 
 ### Practical Strategies for Hardening Linux Kernel Modules Against Rootkits
@@ -109,7 +109,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - To prevent specific modules from loading, create a file like `/etc/modprobe.d/blacklist.conf` and add entries:
-+ A `blacklist` line on its own only stops automatic loading through a module's device aliases; the module still loads when something asks for it by name. To stop that too, ...
++ A `blacklist` line on its own only stops automatic loading through a module's device aliases; the module still loads when something asks for it by name. To stop that ...
 ~~~
 
 **HARMFUL** Example blacklists usb-storage and firewire-core without blocking them. The two modules that matter most in the example were only blacklisted, so loading them by name still worked. Source: <https://raw.githubusercontent.com/kmod-project/kmod/master/man/modprobe.d.5.scd>
@@ -123,14 +123,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - By pointing it to `/bin/true`, we effectively prevent the module from ever loading while still making `modprobe` happy.
-+ By pointing it to `/bin/true`, we stop `modprobe` from loading the module while still making `modprobe` happy. It isn't a barrier to an attacker with root, who can use `i ...
++ By pointing it to `/bin/true`, we stop `modprobe` from loading the module while still making `modprobe` happy. It isn't a barrier to an attacker with root, who can use ...
 ~~~
 
 **HARMFUL** modprobe.blacklist=ALL does not disable module loading; there is no ALL wildcard. modprobe.blacklist takes module names, so ALL just blacklists a module called ALL and every real module still loads. The kernel parameter that turns module loading off is nomodule. Source: <https://raw.githubusercontent.com/torvalds/linux/master/Documentation/admin-guide/kernel-parameters.txt>
 
 ~~~diff
 - Add `modprobe.blacklist=ALL` to your kernel boot parameters (e.g., in GRUB's configuration).
-+ Add `nomodule` to your kernel boot parameters (e.g., in GRUB's configuration). Everything the machine needs to boot must then be built into the kernel, because modules in ...
++ Add `nomodule` to your kernel boot parameters (e.g., in GRUB's configuration). Everything the machine needs to boot must then be built into the kernel, because modules ...
 ~~~
 
 **HARMFUL** Persisting modules_disabled in sysctl.d applies it early in boot and can block drivers. systemd-sysctl runs before sysinit.target, while hardware drivers are still being loaded by udev. The setting is one-way, so a server can come back up without its network card. _Medium confidence._ Source: <https://raw.githubusercontent.com/systemd/systemd/main/units/systemd-sysctl.service.in>
@@ -145,7 +145,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Place these keys in a secure location (e.g., `/usr/src/linux-headers-$(uname -r)/certs/`).
-+ Keep the private key off the systems you're protecting and out of the kernel source and header trees: an attacker with root who finds it can sign their own module. The ke ...
++ Keep the private key off the systems you're protecting and out of the kernel source and header trees: an attacker with root who finds it can sign their own module. The ...
 ~~~
 
 **HARMFUL** AppArmor example does not restrict module loading and blocks a hardening setting. The original rule only stopped modprobe from touching modules_disabled. That setting can only be turned on, never off, so there was nothing to protect, and no module load was restricted at all. Source: <https://raw.githubusercontent.com/torvalds/linux/master/Documentation/admin-guide/sysctl/kernel.rst>
@@ -219,8 +219,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Follow-up text describes the invalid SELinux rule. Matches the text to the corrected example and says what the boolean does and does not do. Source: <https://raw.githubusercontent.com/SELinuxProject/refpolicy/main/policy/modules/kernel/kernel.te>
 
 ~~~diff
-- This requires a deep understanding of SELinux policy writing, but it demonstrates the capability. By default, `modprobe` often runs in a context that allows module loadin ...
-+ This blocks every load, so set it once the modules you need are in, and remember that root in an unconfined domain can normally switch the boolean back. By default, `modp ...
+- This requires a deep understanding of SELinux policy writing, but it demonstrates the capability. By default, `modprobe` often runs in a context that allows module ...
++ This blocks every load, so set it once the modules you need are in, and remember that root in an unconfined domain can normally switch the boolean back. By default, ...
 ~~~
 
 **MODERATE** AppArmor controls module loading through the sys_module capability. Blocking the modprobe binary or module files does not stop a process from calling init_module directly. The capability is what the kernel checks. Source: <https://raw.githubusercontent.com/torvalds/linux/master/kernel/module/main.c>
@@ -263,7 +263,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - You can write eBPF programs to monitor `init_module` and `delete_module` syscalls, potentially logging more context or even preventing specific loads in real-time.
-+ You can write eBPF programs to monitor the `init_module`, `finit_module`, and `delete_module` syscalls, potentially logging more context. Preventing specific loads in rea ...
++ You can write eBPF programs to monitor the `init_module`, `finit_module`, and `delete_module` syscalls, potentially logging more context. Preventing specific loads in ...
 ~~~
 
 **MODERATE** eBPF closing text omits finit_module. Keeps the description in step with the corrected program. Source: <https://raw.githubusercontent.com/kmod-project/kmod/master/libkmod/libkmod-module.c>
@@ -280,8 +280,8 @@ shortened; the pull request diff has them whole.
 **HARMFUL** PROXYGATE is an SAP Gateway flaw, not Web Dispatcher; names are Onapsis's. The post says it made the names up and ties PROXYGATE to the Web Dispatcher. A reader would lock down HTTP and leave the vulnerable SAP Gateway ports open. Source: <https://onapsis.com/blog/proxygate-cve-2026-89103-sap-netweaver-gateway-threat-advisory/>
 
 ~~~diff
-- In this post I call the server-side attack path **ICM2SHELL** and the Web Dispatcher attack path **PROXYGATE**. These are working labels for the two halves of the problem ...
-+ The two names come from Onapsis, which reported the issues behind them. [**ICM2SHELL**](https://onapsis.com/blog/icm2shell-cve-2026-76964-cve-2026-89126-sap-netweaver-web ...
+- In this post I call the server-side attack path **ICM2SHELL** and the Web Dispatcher attack path **PROXYGATE**. These are working labels for the two halves of the ...
++ The two names come from Onapsis, which reported the issues behind them. ...
 ~~~
 
 **HARMFUL** Attack-chain paragraph describes PROXYGATE as weakening the Web Dispatcher. ICM2SHELL affects the Web Dispatcher itself, and PROXYGATE has nothing to do with it. The chain as written does not exist. Source: <https://onapsis.com/blog/icm2shell-cve-2026-76964-cve-2026-89126-sap-netweaver-web-dispatcher-threat-advisory/>
@@ -307,26 +307,26 @@ shortened; the pull request diff has them whole.
 **HARMFUL** A kernel patch alone may not close PROXYGATE. The post says to verify the fix by kernel version alone. A system with a permissive prxyinfo file passes that check and is still open to unauthenticated code execution. Source: <https://onapsis.com/blog/proxygate-cve-2026-89103-sap-netweaver-gateway-threat-advisory/>
 
 ~~~diff
-+ - **SAP Gateway (PROXYGATE):** after the kernel update, check the `prxyinfo` file as well. Onapsis warns that a permissive `prxyinfo` leaves the system vulnerable whateve ...
++ - **SAP Gateway (PROXYGATE):** after the kernel update, check the `prxyinfo` file as well. Onapsis warns that a permissive `prxyinfo` leaves the system vulnerable ...
 ~~~
 
 **HARMFUL** Interim controls cover HTTP only and leave the SAP Gateway open. Following the listed controls would leave one of the four 10.0 flaws fully reachable. Source: <https://onapsis.com/blog/proxygate-cve-2026-89103-sap-netweaver-gateway-threat-advisory/>
 
 ~~~diff
-+ - Restrict the SAP Gateway ports (33NN and 48NN) to hosts that need RFC access, and tighten `prxyinfo`. On kernels that support it, `gw/acl_mode_proxy = 1` makes the defa ...
++ - Restrict the SAP Gateway ports (33NN and 48NN) to hosts that need RFC access, and tighten `prxyinfo`. On kernels that support it, `gw/acl_mode_proxy = 1` makes the ...
 ~~~
 
 **HARMFUL** URL path rules are not a mitigation for ICM2SHELL. The post offers path blocking as cover while waiting for a window. The flaw is in the component doing the blocking, and the measure that does work was public on patch day. Source: <https://onapsis.com/blog/icm2shell-cve-2026-76964-cve-2026-89126-sap-netweaver-web-dispatcher-threat-advisory/>
 
 ~~~diff
-+ Path rules reduce exposure, but don't count on them against ICM2SHELL: that bug is in the WebSocket handling of the Web Dispatcher and ICM themselves. Onapsis's interim m ...
++ Path rules reduce exposure, but don't count on them against ICM2SHELL: that bug is in the WebSocket handling of the Web Dispatcher and ICM themselves. Onapsis's interim ...
 ~~~
 
 **HARMFUL** Takeaway for unpatched systems ignores the SAP Gateway and WebSockets. The summary repeated the HTTP-only advice, which leaves PROXYGATE open and does not stop ICM2SHELL. Source: <https://onapsis.com/blog/proxygate-cve-2026-89103-sap-netweaver-gateway-threat-advisory/>
 
 ~~~diff
 - - **If you can't patch today, close the path.** Restrict listeners with IP allowlists, allowlist the paths the Web Dispatcher forwards,
-+ ... y, close the path.** Restrict listeners with IP allowlists, including the SAP Gateway ports (33NN and 48NN), tighten `prxyinfo`, turn off WebSocket support if you can liv ...
++ ... y, close the path.** Restrict listeners with IP allowlists, including the SAP Gateway ports (33NN and 48NN), tighten `prxyinfo`, turn off WebSocket support if you can ...
 ~~~
 
 **CENTRAL** ausearch pipeline pairs each command with the wrong parent process. ausearch prints an event's records last to first, so SYSCALL comes after EXECVE. The original printed the previous event's SYSCALL line, giving the wrong parent, and grep then dropped it. The new version puts both on one line. Tested on sample output. Source: <https://raw.githubusercontent.com/linux-audit/audit-userspace/master/src/ausearch-report.c>
@@ -339,8 +339,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Embedded Web Dispatchers live in the (A)SCS instance, not an ABAP instance. The integrated Web Dispatcher is part of the (A)SCS instance and runs as its own process there. Someone looking in ABAP instances, or trusting that no process exists, would miss it. _Medium confidence._ Source: <https://blogs.sap.com/2021/05/09/landscape-architecture-sap-web-dispatcher-deployment/>
 
 ~~~diff
-- Newer releases can run a Web Dispatcher inside an ABAP instance. Some S/4HANA and Fiori front-end designs use one, and it is easy to miss because no separate `sapwebdisp` ...
-+ Newer releases can run a Web Dispatcher inside the (A)SCS instance. Some S/4HANA and Fiori front-end designs use one, and it is easy to miss because it has no instance or ...
+- Newer releases can run a Web Dispatcher inside an ABAP instance. Some S/4HANA and Fiori front-end designs use one, and it is easy to miss because no separate ...
++ Newer releases can run a Web Dispatcher inside the (A)SCS instance. Some S/4HANA and Fiori front-end designs use one, and it is easy to miss because it has no instance ...
 ~~~
 
 **MODERATE** Patch order omits systems exposed through the SAP Gateway. PROXYGATE needs only network access to the gateway, not to the Web Dispatcher. Source: <https://onapsis.com/blog/proxygate-cve-2026-89103-sap-netweaver-gateway-threat-advisory/>
@@ -405,7 +405,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The highest-signal query is **Expressway-E initiating connections to internal addresses other than Expressway-C.**
-+ ... st-signal query is **Expressway-E initiating connections to any internal address, Expressway-C included.** The C opens the traversal connection, so the E has no reason to ...
++ ... st-signal query is **Expressway-E initiating connections to any internal address, Expressway-C included.** The C opens the traversal connection, so the E has no reason ...
 ~~~
 
 **HARMFUL** Splunk hunt filters out E-to-C connections. The query drops connections from the E to the C, which the design never produces and which would be the natural second hop. Source: <https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/expressway/config_guide/X15-0/mra/exwy_b_mra-deployment-guide-x150/exwy_m_requirements-for-mra.html>
@@ -426,7 +426,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Your Expressway-E should be able to reach Expressway-C on traversal ports, plus DNS/NTP/syslog. It should not be able to reach anything else internal.
-+ The Expressway-C opens the traversal connection outbound to the E, so no inbound ports are needed on the internal firewall for it. Your Expressway-E should be able to rea ...
++ The Expressway-C opens the traversal connection outbound to the E, so no inbound ports are needed on the internal firewall for it. Your Expressway-E should be able to ...
 ~~~
 
 **HARMFUL** Example policy permits the DMZ host to connect to Expressway-C. The two permit lines open an inbound hole that Cisco says is not needed, toward a device with the same root flaw. Source: <https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/expressway/config_guide/X15-0/mra/exwy_b_mra-deployment-guide-x150/exwy_m_requirements-for-mra.html>
@@ -441,8 +441,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Traversal direction reversed: the C connects out to the E (intro). The traversal connection is opened by Expressway-C outbound to Expressway-E, never the other way round. The post says the internal firewall already expects the E to talk inward, which is the opposite of the design. Source: <https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/expressway/config_guide/X15-0/mra/exwy_b_mra-deployment-guide-x150/exwy_m_requirements-for-mra.html>
 
 ~~~diff
-- ... he Expressway-E must be reachable from the internet, and it has a trusted path inward. An attacker who controls an Expressway-E holds a pre-authorized pivot point. It's a ...
-+ ... he Expressway-E must be reachable from the internet, and it shares a trusted session with the inside: the Expressway-C opens the traversal connection outbound to it. An a ...
+- ... he Expressway-E must be reachable from the internet, and it has a trusted path inward. An attacker who controls an Expressway-E holds a pre-authorized pivot point. It's ...
++ ... he Expressway-E must be reachable from the internet, and it shares a trusted session with the inside: the Expressway-C opens the traversal connection outbound to it. An ...
 ~~~
 
 **COSMETIC** Syslog host in the example policy is not a valid IP address. An IPv4 octet cannot be 514 (the maximum is 255), so a firewall rejects the line. Source: <https://raw.githubusercontent.com/python/cpython/main/Lib/ipaddress.py>
@@ -569,7 +569,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - every one of those requests should time out or be refused. Getting an HTTP 200 or a redirect from a guest network means that network can reach
-+ every one of those requests should time out or be refused, which the script prints as `HTTP 000`. Any other code from a guest network, including the `403` that LuCI sends ...
++ every one of those requests should time out or be refused, which the script prints as `HTTP 000`. Any other code from a guest network, including the `403` that LuCI ...
 ~~~
 
 **HARMFUL** On-device check for port 80/443 rules never matches. OpenWrt uses the musl C library, whose pattern matching has no `\b`: it reads it as a plain letter b. The check prints nothing even when a rule opens port 80 or 443 to the internet. _Medium confidence._ Source: <https://raw.githubusercontent.com/kraj/musl/master/src/regex/regcomp.c>
@@ -626,8 +626,8 @@ shortened; the pull request diff has them whole.
 **HARMFUL** 'Most effective stopgap' turns off inputs the flaw doesn't use. Geometry fields weren't affected, so removing them leaves the real path open while the team believes it is covered. Excluding RasterField is part of Django's own fix. Source: <https://www.djangoproject.com/weblog/2026/dec/02/security-releases/>
 
 ~~~diff
-- **Temporarily disable public geometry inputs.** If a public form accepts geometry and the feature isn't business-critical, use a feature flag to remove it for a few days. ...
-+ **Stop accepting untrusted raster input.** Mark every `RasterField` as `editable=False`, which keeps it out of the admin and `ModelForm`s unless a form lists it explicitl ...
+- **Temporarily disable public geometry inputs.** If a public form accepts geometry and the feature isn't business-critical, use a feature flag to remove it for a few ...
++ **Stop accepting untrusted raster input.** Mark every `RasterField` as `editable=False`, which keeps it out of the admin and `ModelForm`s unless a form lists it ...
 ~~~
 
 **HARMFUL** Geometry pre-validation is presented as a stopgap for this CVE. The control guards a field type the advisory rules out. Source: <https://www.djangoproject.com/weblog/2026/dec/02/security-releases/>
@@ -640,7 +640,7 @@ shortened; the pull request diff has them whole.
 **HARMFUL** Caveat says the geometry filter 'may or may not' block the exploit; it can't. The path was published on December 2 and doesn't involve geometry fields at all. Source: <https://www.djangoproject.com/weblog/2026/dec/02/security-releases/>
 
 ~~~diff
-- A big caveat applies here. Since we don't know the exact vulnerable path, this may or may not block the specific exploit. If the bug lives in SRID transformation or in la ...
+- A big caveat applies here. Since we don't know the exact vulnerable path, this may or may not block the specific exploit. If the bug lives in SRID transformation or in ...
 + To repeat the caveat: this doesn't block the Django4Shell exploit, which goes through `RasterField`. It does reflect
 ~~~
 
@@ -655,7 +655,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The critical one could allow remote code execution through **GeoDjango form validation**.
-+ The headline one could allow remote code execution when untrusted raster data is assigned to a GeoDjango **`RasterField`**. Django says that was reachable by default thro ...
++ The headline one could allow remote code execution when untrusted raster data is assigned to a GeoDjango **`RasterField`**. Django says that was reachable by default ...
 ~~~
 
 **CENTRAL** Attack surface row names the wrong thing. The advisory limits the flaw to RasterField, which only works on PostGIS. Source: <https://www.djangoproject.com/weblog/2026/dec/02/security-releases/>
@@ -781,22 +781,22 @@ shortened; the pull request diff has them whole.
 **HARMFUL** SoftSeal used the brands' real domains, which the post never says. Guardio published this the day before the post. Without it, a reader hunts for lookalike senders, and every query, rule and script here skips real SoftSeal mail. Source: <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
 
 ~~~diff
-- That's the confirmed scope. The exact mechanics of the Microsoft 365 abuse (which feature, which header path, and whether and how Microsoft has fixed it) should be checke ...
+- That's the confirmed scope. The exact mechanics of the Microsoft 365 abuse (which feature, which header path, and whether and how Microsoft has fixed it) should be ...
 + That's the confirmed scope. One detail decides how you hunt for it: the forged mail carried the brand's **exact domain** in both `From:` and `Return-Path`, and it passed ...
 ~~~
 
 **HARMFUL** Query 1 filters out the SoftSeal messages it claims to find. The query drops any message whose From domain is github.com, cisco.com and so on. SoftSeal mail had exactly those domains, so an empty result would be read as "not targeted". Source: <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
 
 ~~~diff
-- This is the highest-yield query. It finds messages where the display name claims a brand from the SoftSeal list (plus a few perennial favorites) but the `From:` domain is ...
-+ This query finds messages where the display name claims a brand from the SoftSeal list (plus a few perennial favorites) but the `From:` domain isn't that brand's. It catc ...
+- This is the highest-yield query. It finds messages where the display name claims a brand from the SoftSeal list (plus a few perennial favorites) but the `From:` domain ...
++ This query finds messages where the display name claims a brand from the SoftSeal list (plus a few perennial favorites) but the `From:` domain isn't that brand's. It ...
 ~~~
 
 **HARMFUL** Query 4 leaves out clicks on SoftSeal messages. The Suspect list excludes the exact brand domains, so users who clicked a SoftSeal link would not appear and would not get their sessions revoked. Source: <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
 
 ~~~diff
 - Scope the exposure by joining suspicious messages to Safe Links click telemetry:
-+ ... by joining suspicious messages to Safe Links click telemetry. Like Query 1, this skips mail that used a brand's exact domain, so for SoftSeal messages replace `Suspect` w ...
++ ... by joining suspicious messages to Safe Links click telemetry. Like Query 1, this skips mail that used a brand's exact domain, so for SoftSeal messages replace `Suspect` ...
 ~~~
 
 **HARMFUL** Triage script reports no findings on a SoftSeal message. SoftSeal mail has matching From and Return-Path domains, so all four checks pass and the script prints "None". Tested with a sample built from Guardio's headers: the old script found nothing, the new check fires. Source: <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
@@ -810,8 +810,8 @@ shortened; the pull request diff has them whole.
 **HARMFUL** Transport rule exempts the domains SoftSeal forged. ExceptIfSenderDomainIs lists github.com, cisco.com and the rest. SoftSeal mail came "from" those domains, so the rule named after the campaign lets it through. Source: <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
 
 ~~~diff
-- This is a blunt control, and blunt is the right tool when a campaign is running at tens of millions of messages. It works on the raw `From` header, so it sees the display ...
-+ This is a blunt control for brand names on unaffiliated domains. It works on the raw `From` header, so it sees the display name. It would not have stopped SoftSeal, becau ...
+- This is a blunt control, and blunt is the right tool when a campaign is running at tens of millions of messages. It works on the raw `From` header, so it sees the ...
++ This is a blunt control for brand names on unaffiliated domains. It works on the raw `From` header, so it sees the display name. It would not have stopped SoftSeal, ...
 ~~~
 
 **HARMFUL** Rule name implies it blocks SoftSeal. An admin who later sees a rule named SoftSeal would think that campaign is covered. It is not. Source: <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
@@ -842,15 +842,15 @@ shortened; the pull request diff has them whole.
 **HARMFUL** The flaw is in the ScreenConnect client, not the server. The post sends responders to internet-facing servers. The CVE record, public since September, says servers are not affected, so the exposed technician machines would go unchecked. Source: <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/84xxx/CVE-2026-84869.json>
 
 ~~~diff
-- If an on-prem server was internet-facing and unpatched at any point during the campaign window, **treat it as potentially compromised**. An in-place upgrade overwrites fi ...
-+ The vulnerable part is the ScreenConnect **client**, not the server: ConnectWise says servers are not impacted. A malicious guest can get a file transferred and run throu ...
+- If an on-prem server was internet-facing and unpatched at any point during the campaign window, **treat it as potentially compromised**. An in-place upgrade overwrites ...
++ The vulnerable part is the ScreenConnect **client**, not the server: ConnectWise says servers are not impacted. A malicious guest can get a file transferred and run ...
 ~~~
 
 **HARMFUL** Firewalling the web interface does not mitigate this flaw. The attack comes from a guest inside a session, so limiting who reaches the login page does not stop it. ConnectWise published a different interim step. Source: <https://connectwise.com/company/trust/security-bulletins/2026-09-08-screenconnect-bulletin>
 
 ~~~diff
 - Restricting access takes minutes, while forensic imaging takes longer.
-+ ... g access takes minutes, while forensic imaging takes longer. It doesn't fix the client flaw, though. If you can't update yet, ConnectWise's temporary mitigation is to des ...
++ ... g access takes minutes, while forensic imaging takes longer. It doesn't fix the client flaw, though. If you can't update yet, ConnectWise's temporary mitigation is to ...
 ~~~
 
 **HARMFUL** Upgrading the server alone leaves technicians vulnerable. The fix is in the client. ConnectWise tells partners to reinstall host clients and update access agents after the upgrade; the post stops at the admin console version. Source: <https://connectwise.com/company/trust/security-bulletins/2026-09-08-screenconnect-bulletin>
@@ -877,8 +877,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Scope note leaves out the affected version and where the flaw is. The bulletin had been public for two months. The rest of the post now relies on the version and on the flaw being client-side, so the note has to agree. Source: <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/84xxx/CVE-2026-84869.json>
 
 ~~~diff
-- The public summary I'm working from doesn't list affected version ranges, fixed builds, or the exact technical mechanics of CVE-2026-84869. **Confirm those details in the ...
-+ ConnectWise's bulletin says versions before **26.6.5** are affected, and that the flaw is in the ScreenConnect client rather than the server. **Confirm the details in the ...
+- The public summary I'm working from doesn't list affected version ranges, fixed builds, or the exact technical mechanics of CVE-2026-84869. **Confirm those details in ...
++ ConnectWise's bulletin says versions before **26.6.5** are affected, and that the flaw is in the ScreenConnect client rather than the server. **Confirm the details in ...
 ~~~
 
 **MODERATE** Takeaway blames unpatched servers only. Keeps the conclusion in line with where the flaw is. Source: <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/84xxx/CVE-2026-84869.json>
@@ -987,14 +987,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - We're monitoring the `init_module` and `delete_module` system calls. These are the primary ways kernel modules are loaded and unloaded.
-+ We're monitoring the `init_module`, `finit_module` and `delete_module` system calls. These are the ways kernel modules are loaded and unloaded. Don't leave out `finit_mod ...
++ We're monitoring the `init_module`, `finit_module` and `delete_module` system calls. These are the ways kernel modules are loaded and unloaded. Don't leave out ...
 ~~~
 
 **HARMFUL** "-f 2 in auditd.conf" does not make logs immutable; it is the panic flag. The lock setting is -e 2, it goes in the rules, and it protects the rules only. -f 2 makes the kernel panic on critical audit errors. A reader would believe the logs were tamper-proof when they are not, and could make the host panic. Source: <https://raw.githubusercontent.com/linux-audit/audit-userspace/master/docs/auditctl.8>
 
 ~~~diff
-- *   **Immutable Logs:** Configure `auditd` to make logs immutable (`-f 2` in `/etc/audit/auditd.conf`) to prevent attackers from deleting or altering audit trails. This r ...
-+ *   **Immutable Rules:** Lock the loaded audit rules by putting `-e 2` in a file in `/etc/audit/rules.d/` (`augenrules` always places it last). After that, the rules can' ...
+- *   **Immutable Logs:** Configure `auditd` to make logs immutable (`-f 2` in `/etc/audit/auditd.conf`) to prevent attackers from deleting or altering audit trails. This ...
++ *   **Immutable Rules:** Lock the loaded audit rules by putting `-e 2` in a file in `/etc/audit/rules.d/` (`augenrules` always places it last). After that, the rules ...
 ~~~
 
 **MODERATE** auditd log is not immutable. auditd writes ordinary log files that root can delete or edit. Nothing in the audit system makes the log itself immutable; only the loaded rules can be locked. Source: <https://raw.githubusercontent.com/linux-audit/audit-userspace/master/docs/auditctl.8>
@@ -1094,8 +1094,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Registered buffers alone do not make file writes zero-copy. A buffered file write still copies into the page cache whether or not the buffer is registered. O_DIRECT is what transfers straight from user memory. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man2/open.2>
 
 ~~~diff
-- In a real-world scenario, you wouldn't clone `message_data` for each write. You'd use a fixed buffer pool (`io_uring`'s registered buffers feature) to achieve true zero-c ...
-+ In a real-world scenario, you wouldn't allocate a fresh `Vec` for each write. You'd use a fixed buffer pool (`io_uring`'s registered buffers feature). This means pre-regi ...
+- In a real-world scenario, you wouldn't clone `message_data` for each write. You'd use a fixed buffer pool (`io_uring`'s registered buffers feature) to achieve true ...
++ In a real-world scenario, you wouldn't allocate a fresh `Vec` for each write. You'd use a fixed buffer pool (`io_uring`'s registered buffers feature). This means ...
 ~~~
 
 ### PHP2Shell, Node.js Brotli, and the eMudhra CA Key Compromise: A Patch-Week Field Guide
@@ -1113,7 +1113,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - and to disable `session.upload_progress`. Several write-ups
-+ and to disable `session.upload_progress`. On PHP 8.5, also set `fatal_error_backtraces=0`, which [PHP's advisory](https://github.com/php/php-src/security/advisories/GHSA- ...
++ and to disable `session.upload_progress`. On PHP 8.5, also set `fatal_error_backtraces=0`, which [PHP's ...
 ~~~
 
 **HARMFUL** PHP-FPM mitigation block omits fatal_error_backtraces for PHP 8.5. Same omission in the config the reader would copy. The setting exists only in PHP 8.5, where it is on by default. Source: <https://github.com/php/php-src/blob/PHP-8.5/Zend/zend.c>
@@ -1126,7 +1126,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - That's a cheap check that turns "probably fine" into evidence.
-+ It's a cheap check, but a clean result isn't proof. Someone holding a recovered key can sign a certificate and never log it, and clients that don't enforce CT won't notic ...
++ It's a cheap check, but a clean result isn't proof. Someone holding a recovered key can sign a certificate and never log it, and clients that don't enforce CT won't ...
 ~~~
 
 **CENTRAL** Brotli version check reports patched Node.js as still vulnerable. Node backported the fix without changing the bundled Brotli version, so 22.23.4 still reports 1.1.0 and 24.22.1 and 26.12.1 report 1.2.0, both inside the affected range. The command also reads whichever node is on PATH, not running processes. Source: <https://github.com/nodejs/node/blob/v22.23.4/deps/brotli/c/common/version.h>
@@ -1150,7 +1150,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - leading-zero and fullwidth-digit IPv4 spellings let a certificate that carries only a DNS SAN authenticate an IP endpoint.
-+ unusual IPv4 spellings defeat the TLS hostname check. With a leading zero (106069), the certificate can be checked against a different IP address than the one you connect ...
++ unusual IPv4 spellings defeat the TLS hostname check. With a leading zero (106069), the certificate can be checked against a different IP address than the one you ...
 ~~~
 
 ### Oracle EBS Critical Flaw Under Active Scanning: Find, Patch, Hunt
@@ -1205,7 +1205,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The agents don't need the admin UI, though, and they almost certainly don't need the legacy SOAP API.
-+ The agents don't need the admin UI, though. The SOAP paths are less clear-cut: classic agents and probes talk to the server over SOAP too, and Huntress warned that the af ...
++ The agents don't need the admin UI, though. The SOAP paths are less clear-cut: classic agents and probes talk to the server over SOAP too, and Huntress warned that the ...
 ~~~
 
 **HARMFUL** nginx rule for all of /dms and /dms2 would cut off agents. The original pattern returns 403 to every agent outside the admin ranges, which takes monitoring down for all managed devices. The narrower rule covers only the integration APIs the post itself names. Source: <https://www.huntress.com/blog/n-able-disables-cloud-services-following-disclosure-of-able2shell-exploit-chains?setlocale=en>
@@ -1240,21 +1240,21 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - - The newly disclosed flaws affect systems **with** Hotfix 2 applied.
-+ ... ly disclosed flaws affect systems **with** Hotfix 2 applied. Huntress confirmed this one on November 12: both exploits target a fully patched Hotfix 2 server, and there w ...
++ ... ly disclosed flaws affect systems **with** Hotfix 2 applied. Huntress confirmed this one on November 12: both exploits target a fully patched Hotfix 2 server, and there ...
 ~~~
 
 **CENTRAL** 'Nineteen of twenty-one were patched' is wrong: Hotfix 2 did not fix these flaws. The lesson implies the servers were breached earlier and the patch came too late. The exploits work against Hotfix 2 itself. Source: <https://www.huntress.com/blog/n-able-disables-cloud-services-following-disclosure-of-able2shell-exploit-chains?setlocale=en>
 
 ~~~diff
 - Nineteen of twenty-one compromised servers were patched. A hotfix changes what can be exploited from that point on. Whatever happened before it stays in place.
-+ Nineteen of twenty-one compromised servers were on the latest hotfix, and that hotfix didn't fix the flaws being exploited. Even one that does only changes what can be ex ...
++ Nineteen of twenty-one compromised servers were on the latest hotfix, and that hotfix didn't fix the flaws being exploited. Even one that does only changes what can be ...
 ~~~
 
 **MODERATE** Agents also appear in the SOAP path logs. Read as written, every managed laptop would look like an intruder. Source: <https://www.huntress.com/blog/n-able-disables-cloud-services-following-disclosure-of-able2shell-exploit-chains?setlocale=en>
 
 ~~~diff
 - Any other source calling those paths needs an explanation, and that applies to Step 3 as well.
-+ Agents and probes will show up too, because they check in through SOAP endpoints under the same prefixes. So sort the rest by endpoint: a source outside your allowlist ca ...
++ Agents and probes will show up too, because they check in through SOAP endpoints under the same prefixes. So sort the rest by endpoint: a source outside your allowlist ...
 ~~~
 
 ### Drupal Fail2Install Is Under Active Attack: Find, Patch, and Hunt for Compromise
@@ -1265,7 +1265,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - If the deployed tree isn't a Git checkout, build a pristine copy of the same release from your repo or via `composer install` in a clean directory. Then diff the two:
-+ Git doesn't compare ignored files. If your repo ignores `vendor/` and `web/core/`, they show up only as a single `!!` line each, whether or not someone changed a file ins ...
++ Git doesn't compare ignored files. If your repo ignores `vendor/` and `web/core/`, they show up only as a single `!!` line each, whether or not someone changed a file ...
 ~~~
 
 **HARMFUL** Pristine diff skips vendor and silently skips settings.php. In this layout vendor/ sits beside web/, so the command never checks the vendor files the next sentence talks about. It also hides settings.php, the file this attack rewrites. _Medium confidence._ Source: <https://classic.drupal.org/sa-core-2026-017>
@@ -1339,7 +1339,7 @@ shortened; the pull request diff has them whole.
 ~~~diff
 - Two operational notes:
 + Three operational notes:
-+ - **Panorama-managed firewalls need a second look.** Settings pushed from a Panorama template are kept apart from the local running config that this script reads. Run `sh ...
++ - **Panorama-managed firewalls need a second look.** Settings pushed from a Panorama template are kept apart from the local running config that this script reads. Run ...
 ~~~
 
 **HARMFUL** Key-handling advice should name the X-PAN-KEY header. Keeps the advice in line with the corrected script. Source: <https://docs.paloaltonetworks.com/pan-os/10-2/pan-os-panorama-api/get-started-with-the-pan-os-xml-api/authenticate-your-api-requests>
@@ -1387,14 +1387,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Find out when exploitation started according to the GTIG/Mandiant reporting, add margin, and make sure your logs actually go back that far.
-+ GTIG and Mandiant date the zero-day exploitation to May 2026, and Microsoft's fix came in July 2026. Start before May, add margin, and make sure your logs actually go bac ...
++ GTIG and Mandiant date the zero-day exploitation to May 2026, and Microsoft's fix came in July 2026. Start before May, add margin, and make sure your logs actually go ...
 ~~~
 
 **HARMFUL** Process hunt starts in August, after the whole zero-day window. 120 days back from December 12 is August 14. The zero-day was used from May and patched July 14, so an empty result would say nothing. Defender itself keeps 30 days of raw data, or 90 with a specific license. Source: <https://cloud.google.com/blog/topics/threat-intelligence/from-edge-appliances-to-fileless-windows-residency-plume-castle-deploys-flashhill-bootkit-and-coldstart-memory-only-framework>
 
 ~~~diff
 - | where Timestamp > ago(120d)   // extend to cover the full pre-patch window
-+ | where Timestamp > ago(240d)   // zero-day use began in May 2026; Defender advanced hunting keeps 30 days (90 with an eligible license), so run this on long-retention da ...
++ | where Timestamp > ago(240d)   // zero-day use began in May 2026; Defender advanced hunting keeps 30 days (90 with an eligible license), so run this on long-retention ...
 ~~~
 
 **HARMFUL** Web shell file hunt starts in August, after the zero-day window. Same window error as the process hunt: 120 days covers none of the May to July zero-day period. Source: <https://cloud.google.com/blog/topics/threat-intelligence/from-edge-appliances-to-fileless-windows-residency-plume-castle-deploys-flashhill-bootkit-and-coldstart-memory-only-framework>
@@ -1428,8 +1428,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Get-SPProduct check compares servers, not against the advisory. The script's RequiredBuild and Missing columns describe consistency across the farm. They print no build number, so they can't confirm the fixed build. _Medium confidence._ Source: <https://learn.microsoft.com/nl-be/sharepoint/technical-reference/productpatch-installation-or-server-upgrade-required>
 
 ~~~diff
-- Then re-run the `Get-SPProduct` check above and confirm every server reports the fixed build. A patch that hasn't been verified on every server shouldn't be counted as ap ...
-+ Then re-run the `Get-SPProduct` check above. It only shows whether a server is missing something the rest of the farm has, so a farm where nobody installed the update can ...
+- Then re-run the `Get-SPProduct` check above and confirm every server reports the fixed build. A patch that hasn't been verified on every server shouldn't be counted as ...
++ Then re-run the `Get-SPProduct` check above. It only shows whether a server is missing something the rest of the farm has, so a farm where nobody installed the update ...
 ~~~
 
 ### IIS2Bleed Under Active Probing: Find, Patch, and Hunt Exposed Windows Hosts
@@ -1491,28 +1491,28 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 -     *   For Node.js projects, check your `package.json` and `package-lock.json` files for `brotli` or related decompression libraries.
-+     *   For Node.js, check the runtime itself with `node -v`. The vulnerable decoder is bundled with Node.js, so it won't appear in `package.json` or `package-lock.json`. ...
++     *   For Node.js, check the runtime itself with `node -v`. The vulnerable decoder is bundled with Node.js, so it won't appear in `package.json` or ...
 ~~~
 
 **HARMFUL** Envoy filter name envoy.filters.http.brotli does not exist. Envoy has no filter by that name, so the search never matches and an exposed proxy looks safe. Brotli decompression is a library plugged into the generic decompressor filter, and it works in both directions. Source: <https://github.com/envoyproxy/envoy/blob/main/source/extensions/extensions_metadata.yaml>
 
 ~~~diff
 - Look for `envoy.filters.http.brotli` or similar settings that enable Brotli decompression on ingress traffic.
-+ Look for the `envoy.filters.http.decompressor` filter configured with the Brotli library (`envoy.extensions.compression.brotli.decompressor.v3.Brotli`). It can decompress ...
++ Look for the `envoy.filters.http.decompressor` filter configured with the Brotli library (`envoy.extensions.compression.brotli.decompressor.v3.Brotli`). It can ...
 ~~~
 
 **HARMFUL** Size limits on compressed input don't stop this overflow. The bug is an out-of-bounds write past a tiny internal buffer, not a decompression bomb, so a size cap leaves the reader exposed. The published stopgap is to reject Brotli request bodies before they are decoded. Source: <https://nodejs.org/en/blog/vulnerability/october-2026-security-releases>
 
 ~~~diff
 - Implement strict size limits on incoming compressed data. If a compressed payload exceeds an expected maximum, reject it before it even reaches the decompression stage.
-+ Until you've patched, reject requests with `Content-Encoding: br` before any proxy or parser decodes the body. Don't rely on size limits here: the overflow is in an eight ...
++ Until you've patched, reject requests with `Content-Encoding: br` before any proxy or parser decodes the body. Don't rely on size limits here: the overflow is in an ...
 ~~~
 
 **CENTRAL** Tells readers to wait for a Node.js patch that was already out. The fixed releases came out on October 21, four days before the post. A reader would wait instead of patching. Source: <https://nodejs.org/en/blog/vulnerability/october-2026-security-releases>
 
 ~~~diff
 - Monitor the official Node.js security advisories and upgrade to the patched version as soon as it's released.
-+ Upgrade now to 26.12.1, 24.22.1, or 22.23.4, [released on October 21](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases). Older release lines get no ...
++ Upgrade now to 26.12.1, 24.22.1, or 22.23.4, [released on October 21](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases). Older release lines get ...
 ~~~
 
 ### Fake IT Support on Teams Meets AD CS Abuse: A Defender's Playbook
@@ -1540,7 +1540,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - That can differ across releases and kernel flavors.
-+ That can differ across releases and kernel flavors. Don't read its last line as proof, though: with `--dry-run` it assumes the upgrade it lists would succeed, so it can e ...
++ That can differ across releases and kernel flavors. Don't read its last line as proof, though: with `--dry-run` it assumes the upgrade it lists would succeed, so it can ...
 ~~~
 
 **HARMFUL** Daily fleet report marks unpatched Ubuntu hosts as fixed. The script trusts "is resolved" from a dry run, which appears as soon as a fix is offered, not when it is installed, and it says nothing about the running kernel. The replacement compares the booted kernel with the fixed version. Source: <https://raw.githubusercontent.com/canonical/ubuntu-pro-client/main/uaclient/cli/fix.py>
@@ -1556,7 +1556,7 @@ shortened; the pull request diff has them whole.
 **HARMFUL** Explanation of the Ubuntu check describes the wrong reason for CHECK. This paragraph explains the pro fix check that the corrected script no longer uses. Source: <https://raw.githubusercontent.com/canonical/ubuntu-pro-client/main/uaclient/cli/fix.py>
 
 ~~~diff
-- The Ubuntu branch reports `CHECK` rather than `VULNERABLE` because the exact wording of `pro fix` output can change between client versions. Validate the match string aga ...
+- The Ubuntu branch reports `CHECK` rather than `VULNERABLE` because the exact wording of `pro fix` output can change between client versions. Validate the match string ...
 + The Ubuntu branch reports `CHECK` rather than `VULNERABLE` when `FIXED_KERNEL` isn't set for that host's flavor, as well as when the booted kernel is older than the fix. ...
 ~~~
 
@@ -1641,7 +1641,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Then go enable data events on sensitive buckets today:
-+ Then go enable data events on sensitive buckets today. This call overwrites the trail's existing event selectors, so keep the management-events selector in the list and c ...
++ Then go enable data events on sensitive buckets today. This call overwrites the trail's existing event selectors, so keep the management-events selector in the list and ...
 ~~~
 
 **HARMFUL** Add the missing management-events selector to the CloudTrail command. Without a Management selector the trail logs only the S3 data events named in the list. AWS's own example includes this selector first. Source: <https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/put-event-selectors.html>
@@ -1656,7 +1656,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - takes an afternoon to build. It would have turned a 12-day window into minutes:
-+ takes an afternoon to build. Set the rule's state to `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`: CloudTrail records `AssumeRole` as read-only, and a rule in the defa ...
++ takes an afternoon to build. Set the rule's state to `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`: CloudTrail records `AssumeRole` as read-only, and a rule in the ...
 ~~~
 
 **CENTRAL** CloudTrail lookup one-liner fails: jq fromjson gets objects, not strings. With --output text the CLI prints each event as raw JSON, so jq already has an object and fromjson errors with 'only strings can be parsed' on every event. The null default also stops an error on events with no session issuer. Tested with sample events. Source: <https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-output-format.html>
@@ -1670,7 +1670,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Run it across every account using your org's audit role. Then sort
-+ Run it across every account using your org's audit role. `list_accounts` only works from the management account or a delegated administrator, so create the `org` client w ...
++ Run it across every account using your org's audit role. `list_accounts` only works from the management account or a delegated administrator, so create the `org` client ...
 ~~~
 
 **MODERATE** Inventory script promises permissions but misses inline policies. list_attached_role_policies returns managed policies only. A vendor role whose access sits in an inline policy would look as if it had none. Source: <https://docs.aws.amazon.com/IAM/latest/APIReference/API_ListRolePolicies.html>
@@ -1690,7 +1690,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - In that case, check S3 server access logs if you had them enabled, and VPC flow logs or S3 request metrics for volume anomalies.
-+ ... e, check S3 server access logs if you had them enabled, and S3 request metrics for volume anomalies. VPC flow logs won't show these reads: they only cover traffic through ...
++ ... e, check S3 server access logs if you had them enabled, and S3 request metrics for volume anomalies. VPC flow logs won't show these reads: they only cover traffic ...
 ~~~
 
 ### Ghostscript Sandbox Escape Through File Uploads: Find, Patch, and Hunt
@@ -1709,7 +1709,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Compare that output against the fixed version listed in the advisory. Record it in your ticket.
-+ Compare that output against the fixed version in your distribution's advisory. Distros backport the fix without raising the upstream number, so `gs --version` can print t ...
++ Compare that output against the fixed version in your distribution's advisory. Distros backport the fix without raising the upstream number, so `gs --version` can print ...
 ~~~
 
 **HARMFUL** Checklist repeats gs --version as proof of patching. Same problem as in Step 2: the upstream version does not change with a distro backport. Source: <https://pwn.ai/upload2shell/research.html>
@@ -1761,7 +1761,7 @@ shortened; the pull request diff has them whole.
 **MODERATE** A grep match is not proof of a hardcoded secret. The grep hits the header name line, for example Authorization, whatever the value is. The secret itself is on the next line and may not match at all. Source: <https://learn.microsoft.com/en-us/azure/api-management/set-header-policy>
 
 ~~~diff
-- Anything that matches and isn't a `{{named-value}}` reference is a hardcoded secret. It goes on the rotation list, and it gets moved into Key Vault as part of remediation ...
+- Anything that matches and isn't a `{{named-value}}` reference is a hardcoded secret. It goes on the rotation list, and it gets moved into Key Vault as part of ...
 + Treat every match as a lead, not a verdict. In a `set-header` policy the header name and its `<value>` usually sit on separate lines, so open the file and read the value ...
 ~~~
 
@@ -1846,7 +1846,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The poller doesn't need inbound HTTP. It makes outbound SNMP and script calls. Cutting off web access won't stop graphs from updating.
-+ On a single-server install, the poller doesn't need inbound HTTP. It makes outbound SNMP and script calls, so cutting off web access won't stop graphs from updating. If y ...
++ On a single-server install, the poller doesn't need inbound HTTP. It makes outbound SNMP and script calls, so cutting off web access won't stop graphs from updating. If ...
 ~~~
 
 **COSMETIC** The nftables drop rule gives a timeout, not a refusal. The rule uses drop, which discards packets silently. Connection refused would come from a reject rule, or from nothing listening. _Medium confidence._ Source: <https://www.netfilter.org/projects/nftables/manpage.html>
@@ -1905,7 +1905,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - - One of them is **CVE-2026-61500**, rated **CVSS v4 9.3** and described as a *use of a cryptographically weak pseudo-random number generator*.
-+ - The HFS flaw is **CVE-2026-61500**, rated **CVSS v4 9.3** and described as a *use of a cryptographically weak pseudo-random number generator*. It affects HFS 3.0.0 thro ...
++ - The HFS flaw is **CVE-2026-61500**, rated **CVSS v4 9.3** and described as a *use of a cryptographically weak pseudo-random number generator*. It affects HFS 3.0.0 ...
 ~~~
 
 **MODERATE** Post says the CVE-to-product mapping is unclear when both CVEs were published. CISA's November 30 entries list CVE-2026-61500 as Rejetto HFS and CVE-2026-125160 as TYPO3. Source: <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
@@ -1920,8 +1920,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Role of HFS in the Check Point activity was reported: an attacker relay. The linked article states the role the post calls unsettled. News and GreyNoise's own report agree. Source: <https://thehackernews.com/2026/12/hackers-exploit-rejetto-hfs-to-target.html>
 
 ~~~diff
-- - **The exact role HFS plays in the Check Point activity.** It could be the initial access vector, staging infrastructure for payloads, or exfiltration tooling. The headl ...
-+ - **How the Check Point servers were first breached.** HFS was the attacker's infrastructure: the actor compromised a Rejetto HFS server through CVE-2026-61500 and used i ...
+- - **The exact role HFS plays in the Check Point activity.** It could be the initial access vector, staging infrastructure for payloads, or exfiltration tooling. The ...
++ - **How the Check Point servers were first breached.** HFS was the attacker's infrastructure: the actor compromised a Rejetto HFS server through CVE-2026-61500 and used ...
 ~~~
 
 **MODERATE** The linked article does name a threat actor, GT13. The post says its source names no actor, but the source does. Source: <https://thehackernews.com/2026/12/hackers-exploit-rejetto-hfs-to-target.html>
@@ -1962,7 +1962,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - For pnpm, the equivalent is `pnpm.overrides`. For yarn, it's `resolutions`.
-+ For pnpm, the equivalent is `overrides` in `pnpm-workspace.yaml`; pnpm 11 and later no longer read the `pnpm` field in `package.json`. For yarn, it's `resolutions`. If `v ...
++ For pnpm, the equivalent is `overrides` in `pnpm-workspace.yaml`; pnpm 11 and later no longer read the `pnpm` field in `package.json`. For yarn, it's `resolutions`. If ...
 ~~~
 
 ### Demystifying Linux User Namespaces: Crafting Secure Container Isolation Beyond Docker
@@ -1979,8 +1979,8 @@ shortened; the pull request diff has them whole.
 **HARMFUL** CLONE_NEWNS does not hide the host filesystem. A new mount namespace is a copy of the parent's mounts. Without pivot_root the whole host filesystem stays visible, so the text credits the sandbox with isolation it does not have. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man7/mount_namespaces.7>
 
 ~~~diff
-- ... ven though you are `root` *inside* the user namespace, the `mount_namespace` you also created (via `CLONE_NEWNS`) means you don't see the host's filesystem directly. More ...
-+ ... ven though you are `root` *inside* the user namespace, the `user_namespace` mapping means that your UID 0 *inside* the namespace is mapped to your unprivileged host UID ( ...
+- ... ven though you are `root` *inside* the user namespace, the `mount_namespace` you also created (via `CLONE_NEWNS`) means you don't see the host's filesystem directly. ...
++ ... ven though you are `root` *inside* the user namespace, the `user_namespace` mapping means that your UID 0 *inside* the namespace is mapped to your unprivileged host UID ...
 ~~~
 
 **CENTRAL** C program does not compile: fcntl.h and signal.h are missing. open() and O_WRONLY come from fcntl.h. gcc and clang both stop with "O_WRONLY undeclared". kill() and SIGKILL are declared in signal.h. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man2/open.2>
@@ -2039,10 +2039,10 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - **Before Running (Important!): `/etc/subuid` and `/etc/subgid`**
-- For an unprivileged user to create `user_namespaces` and map UIDs/GIDs, the system needs to know which ranges of UIDs/GIDs that user is allowed to "own" within a namespac ...
+- For an unprivileged user to create `user_namespaces` and map UIDs/GIDs, the system needs to know which ranges of UIDs/GIDs that user is allowed to "own" within a ...
 - (1 more lines)
 + **Mapping More Than One ID: `/etc/subuid` and `/etc/subgid`**
-+ Our program needs no setup: an unprivileged user may always map their own UID and GID, one ID each. To map a whole *range* of IDs, as full containers do, the system needs ...
++ Our program needs no setup: an unprivileged user may always map their own UID and GID, one ID each. To map a whole *range* of IDs, as full containers do, the system ...
 + (1 more lines)
 ~~~
 
@@ -2100,14 +2100,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - This often means running the harness in a sandbox (e.g., `chroot`, `unshare`, or a VM) or carefully tracking resources.
-+ Run the harness in a disposable VM. `chroot` and `unshare` still share the host's kernel, which is the very thing being fuzzed, so a kernel bug (or a random `kill` or `re ...
++ Run the harness in a disposable VM. `chroot` and `unshare` still share the host's kernel, which is the very thing being fuzzed, so a kernel bug (or a random `kill` or ...
 ~~~
 
 **HARMFUL** unshare is said to isolate the fuzzer from the host system. Namespaces give a process its own view of some global resources; they do not separate it from the kernel being fuzzed. The same wrong claim appears in the resource management bullet. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man7/namespaces.7>
 
 ~~~diff
-- Use `unshare` to isolate the fuzzer from the host system, creating a fresh namespace for each execution. This helps avoid global state pollution and ensures consistent te ...
-+ Inside the test VM, use `unshare` to give each execution a fresh set of namespaces. This helps avoid global state pollution and keeps test environments consistent. It doe ...
+- Use `unshare` to isolate the fuzzer from the host system, creating a fresh namespace for each execution. This helps avoid global state pollution and ensures consistent ...
++ Inside the test VM, use `unshare` to give each execution a fresh set of namespaces. This helps avoid global state pollution and keeps test environments consistent. It ...
 ~~~
 
 **CENTRAL** Harness never reads the fuzz input: read() is given &buf and &len. read() was passed a pointer as its byte count and the address of a pointer as its buffer. afl-clang-fast (clang) rejects this as an error, and with older compilers it overwrites the stack while len stays 0, so no syscall is ever fuzzed. __AFL_FUZZ_STDIN_FD does not exist in AFL++, and the commented sample was shorter than one 56-byte record. The replacement was compiled and run. Source: <https://raw.githubusercontent.com/AFLplusplus/AFLplusplus/stable/instrumentation/README.persistent_mode.md>
@@ -2125,7 +2125,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - These wrappers instrument your code for coverage tracking.
-+ These wrappers instrument the harness for coverage tracking. They don't instrument the kernel, so AFL++ sees new paths in your parser and not in the syscalls it triggers. ...
++ These wrappers instrument the harness for coverage tracking. They don't instrument the kernel, so AFL++ sees new paths in your parser and not in the syscalls it ...
 ~~~
 
 **CENTRAL** AFL++ skips empty seed files, so the listed seed setup makes afl-fuzz abort. afl-fuzz ignores zero-length files in the input directory. With empty.bin as the only seed it exits with "No usable test cases". The new command was run and produces a 56-byte file. Source: <https://raw.githubusercontent.com/AFLplusplus/AFLplusplus/stable/src/afl-fuzz-init.c>
@@ -2146,8 +2146,8 @@ shortened; the pull request diff has them whole.
 **CENTRAL** An AFL++ crash means the harness died, not that the kernel panicked. AFL++ only sees the exit status of the program it runs. Treating every saved crash as a kernel panic gives false kernel bugs, while a real panic stops the fuzzer before it can save anything. Source: <https://raw.githubusercontent.com/AFLplusplus/AFLplusplus/stable/docs/afl-fuzz_approach.md>
 
 ~~~diff
-- These are the gold standard. A crash indicates a kernel panic, an oops, or an unhandled exception triggered by your fuzzed syscall sequence. You'll get a unique test case ...
-+ AFL++ saves a crash when the *harness process* dies from a fatal signal. Many of these will be harness artifacts, such as a fuzzed syscall that unmaps or overwrites the h ...
+- These are the gold standard. A crash indicates a kernel panic, an oops, or an unhandled exception triggered by your fuzzed syscall sequence. You'll get a unique test ...
++ AFL++ saves a crash when the *harness process* dies from a fatal signal. Many of these will be harness artifacts, such as a fuzzed syscall that unmaps or overwrites the ...
 ~~~
 
 **MODERATE** __AFL_HAVE_MANUAL_INIT is not an AFL++ macro; the deferred init never runs. AFL++ defines __AFL_HAVE_MANUAL_CONTROL. With the invented name the #ifdef is always false, so __AFL_INIT() is silently compiled out. Source: <https://raw.githubusercontent.com/AFLplusplus/AFLplusplus/stable/instrumentation/README.persistent_mode.md>
@@ -2178,8 +2178,8 @@ shortened; the pull request diff has them whole.
 **HARMFUL** Secure Boot does not protect a root hash on the GRUB command line. The post says putting the root hash on the kernel command line is the verified path. Secure Boot does not check the initramfs or GRUB's config, so an attacker with root can rebuild the hash tree and swap the hash, and the machine still boots cleanly. _Medium confidence._ Source: <https://fedoraproject.org/wiki/Changes/Unified_Kernel_Support_Phase_1>
 
 ~~~diff
-- Verifies the kernel's signature and the `dm-verity` root hash. This is often done by embedding the root hash directly into the kernel command line or by having the bootlo ...
-+ Verifies the kernel's signature. In a standard GRUB setup, that does not cover the initramfs or the kernel command line in GRUB's configuration, so a root hash placed the ...
+- Verifies the kernel's signature and the `dm-verity` root hash. This is often done by embedding the root hash directly into the kernel command line or by having the ...
++ Verifies the kernel's signature. In a standard GRUB setup, that does not cover the initramfs or the kernel command line in GRUB's configuration, so a root hash placed ...
 ~~~
 
 **HARMFUL** Secure Boot does not check a separate initramfs. Common distributions build the initramfs locally and leave it unsigned. The initramfs sets up dm-verity, so a reader who assumes it is checked has a gap in the chain. Source: <https://documentation.ubuntu.com/security/security-features/platform-protections/secure-boot/>
@@ -2204,14 +2204,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - are often passed to the kernel via the bootloader's command line (e.g., `root=/dev/mapper/verity_root dm-verity.root_hash=<HASH> dm-verity.data_device=<DEVICE>`).
-+ are often passed on the kernel command line. With systemd in the initramfs, that is `roothash=<HASH> systemd.verity_root_data=<DATA_DEVICE> systemd.verity_root_hash=<HASH ...
++ are often passed on the kernel command line. With systemd in the initramfs, that is `roothash=<HASH> systemd.verity_root_data=<DATA_DEVICE> ...
 ~~~
 
 **MODERATE** systemd-veritysetup activates devices, it does not regenerate or sign hashes. systemd-veritysetup only sets up existing verity devices at boot. Building the hash partition and signing the boot image are done by other tools. Source: <https://raw.githubusercontent.com/systemd/systemd/main/man/systemd-veritysetup@.service.xml>
 
 ~~~diff
 - Consider solutions like `systemd-veritysetup` or distribution-specific tools that automate this.
-+ Consider tools that automate this: `systemd-repart` can generate the verity partitions, `ukify` can build and sign the UKI, and `systemd-veritysetup` activates the device ...
++ Consider tools that automate this: `systemd-repart` can generate the verity partitions, `ukify` can build and sign the UKI, and `systemd-veritysetup` activates the ...
 ~~~
 
 ### Hunting Microsoft 365 Token Replay Attacks and Locking Down Entra ID
@@ -2222,7 +2222,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - A token exfiltrated from that device, or captured in a relay, will not be accepted when replayed from somewhere else.
-+ A bound token exfiltrated from that device will not be accepted when replayed from somewhere else. It covers native apps, not Outlook on the web or other Microsoft 365 br ...
++ A bound token exfiltrated from that device will not be accepted when replayed from somewhere else. It covers native apps, not Outlook on the web or other Microsoft 365 ...
 ~~~
 
 **HARMFUL** Takeaway repeats that Token Protection makes stolen sessions useless. Same overstatement in the conclusion. Token Protection does not cover Microsoft 365 browser sessions. Source: <https://learn.microsoft.com/en-us/entra/identity/conditional-access/deployment-guide-token-protection-windows>
@@ -2250,7 +2250,7 @@ shortened; the pull request diff has them whole.
 **HARMFUL** CODEOWNERS and branch protection don't stop a workflow pushed to a new branch. Code owner review applies to pull requests into protected branches. Gheist pushes its workflow on a new ci-sync branch, so a reader with only this control is still fully exposed. A push ruleset on the path covers every branch. Source: <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets>
 
 ~~~diff
-+ That only guards merges into the branches you protect. A stolen token can still push a workflow on a brand-new branch, where `on: push` runs it with repository secrets, w ...
++ That only guards merges into the branches you protect. A stolen token can still push a workflow on a brand-new branch, where `on: push` runs it with repository secrets, ...
 ~~~
 
 **HARMFUL** Checklist repeats the CODEOWNERS-only protection. Keeps the checklist in line with the corrected section: review rules alone don't cover new branches. Source: <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets>
@@ -2277,7 +2277,7 @@ shortened; the pull request diff has them whole.
 **MODERATE** OIDC trust policy fails for repositories created after July 15, 2026. GitHub changed the default subject claim on July 15, 2026. The exact-match policy in the post would reject every token from a newer repository, and the deploy job would fail to assume the role. Source: <https://docs.github.com/en/actions/reference/security/oidc>
 
 ~~~diff
-+ Repositories created, renamed, or transferred after July 15, 2026 use a `sub` that includes numeric IDs, such as `repo:YOUR_ORG@123456/YOUR_REPO@456789:environment:produc ...
++ Repositories created, renamed, or transferred after July 15, 2026 use a `sub` that includes numeric IDs, such as ...
 ~~~
 
 ### Outlook NTLMv2 Hash Leak: Find, Patch, Block, and Hunt for Relay
@@ -2304,7 +2304,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Outlook has no business initiating SMB connections to public IP addresses:
-+ No workstation has business making SMB connections to public IP addresses. The Windows kernel (PID 4) opens these connections, not `outlook.exe`, so don't filter on the O ...
++ No workstation has business making SMB connections to public IP addresses. The Windows kernel (PID 4) opens these connections, not `outlook.exe`, so don't filter on the ...
 ~~~
 
 **CENTRAL** Remove the Outlook process filter from the SMB hunt. Same cause: the process filter excludes the very events the hunt is looking for. Microsoft's own hunt for the 2023 Outlook flaw searches port 445 to public addresses without an Outlook filter. _Medium confidence._ Source: <https://www.elastic.co/guide/en/security/8.19/prebuilt-rule-8-3-3-direct-outbound-smb-connection.html>
@@ -2321,14 +2321,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Look for external hostnames or IP addresses in the command line. Pay special attention when the parent chain traces back to Outlook.
-+ ... for external hostnames or IP addresses in the command line. The parent will be the `svchost.exe` that hosts the WebClient service, not Outlook, so judge each hit by its d ...
++ ... for external hostnames or IP addresses in the command line. The parent will be the `svchost.exe` that hosts the WebClient service, not Outlook, so judge each hit by its ...
 ~~~
 
 **MODERATE** Relay query filters out the machine accounts the text says to look for. The query drops every account ending in $, then the text says to prioritise those accounts in its results. They can never appear. _Medium confidence._ Source: <https://learn.microsoft.com/da-dk/azure/data-explorer/kusto/query/not-endswith-operator>
 
 ~~~diff
 - This is the classic signature of coerced-authentication relay.
-+ ... is is the classic signature of coerced-authentication relay. The query above filters these accounts out, so run it again without the `TargetUserName !endswith "$"` condit ...
++ ... is is the classic signature of coerced-authentication relay. The query above filters these accounts out, so run it again without the `TargetUserName !endswith "$"` ...
 ~~~
 
 **MODERATE** This Outlook flaw does need the user to open a file. The record scores user interaction as required (UI:R), and Microsoft's description is about a missing warning when the user acts. It is not a no-click flaw. Source: <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/124xxx/CVE-2026-124194.json>
@@ -2390,7 +2390,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - This typically involves registering a callback with `io_uring`'s internal command dispatch mechanism.
-+ You don't register anything with `io_uring` itself: the handler is the `uring_cmd` callback in the `file_operations` of the file that the command is sent to. A small misc ...
++ You don't register anything with `io_uring` itself: the handler is the `uring_cmd` callback in the `file_operations` of the file that the command is sent to. A small ...
 ~~~
 
 **CENTRAL** linux/io_uring_cmd.h and io_uring_cmd_register don't exist. The header is linux/io_uring/cmd.h (since 6.8), and no io_uring_cmd_register function exists in it. The module fails at the first include. Source: <https://raw.githubusercontent.com/torvalds/linux/v7.0/include/linux/io_uring/cmd.h>
@@ -2432,7 +2432,7 @@ shortened; the pull request diff has them whole.
 - **Important Note on Kernel Module:** The `io_uring_cmd_register` and related functions are part of the internal `io_uring` API and are not directly exposed for arbitrary ...
 - 1.  Creating a character device driver.
 - (3 more lines)
-+ **Important Note on Kernel Module:** `io_uring` has no function for registering a command handler on its own. A handler is always reached through a file, so a practical i ...
++ **Important Note on Kernel Module:** `io_uring` has no function for registering a command handler on its own. A handler is always reached through a file, so a practical ...
 + 1.  Creating a character device driver (a misc device is the simplest kind).
 + (3 more lines)
 ~~~
@@ -2465,22 +2465,22 @@ shortened; the pull request diff has them whole.
 **CENTRAL** kunmap_local_page doesn't exist; the call is kunmap_local. The counterpart of kmap_local_page() is kunmap_local(). The last sentence described the old handler. Source: <https://raw.githubusercontent.com/torvalds/linux/v7.0/include/linux/highmem-internal.h>
 
 ~~~diff
-- always use safe kernel functions like `copy_from_user`, `get_user_pages_fast`, `kmap_local_page`, `kunmap_local_page`, and `put_page` to validate and access memory. Never ...
-+ always use safe kernel functions like `copy_from_user`, `clear_user`, `get_user_pages_fast`, `kmap_local_page`, `kunmap_local`, and `put_page` to validate and access memo ...
+- always use safe kernel functions like `copy_from_user`, `get_user_pages_fast`, `kmap_local_page`, `kunmap_local_page`, and `put_page` to validate and access memory. ...
++ always use safe kernel functions like `copy_from_user`, `clear_user`, `get_user_pages_fast`, `kmap_local_page`, `kunmap_local`, and `put_page` to validate and access ...
 ~~~
 
 **CENTRAL** fd is the third argument of io_uring_prep_uring_cmd, not the second. The signature is (sqe, cmd_op, fd), and the opcode always needs a file. Source: <https://raw.githubusercontent.com/axboe/liburing/master/src/include/liburing.h>
 
 ~~~diff
-- your `IORING_OP_URING_CMD` operations will typically be associated with a specific file descriptor (e.g., opened on your custom device driver). The `io_uring_prep_uring_c ...
-+ your `IORING_OP_URING_CMD` operations are always sent to a specific file descriptor (e.g., opened on your custom device driver). The `io_uring_prep_uring_cmd` function ta ...
+- your `IORING_OP_URING_CMD` operations will typically be associated with a specific file descriptor (e.g., opened on your custom device driver). The ...
++ your `IORING_OP_URING_CMD` operations are always sent to a specific file descriptor (e.g., opened on your custom device driver). The `io_uring_prep_uring_cmd` function ...
 ~~~
 
 **MODERATE** The problem with memset is compiler removal, not speculation; the call was malformed too. The real risk is dead-store elimination, and explicit_bzero() already solves it in userspace. A reader would think they need a kernel module to clear a secret. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man3/bzero.3>
 
 ~~~diff
 - Instead of `memset(0, ...)` in userspace, which could be speculative or leave traces, we want a kernel-guaranteed zero-fill of a userspace buffer.
-+ A plain `memset(buf, 0, len)` in userspace can be removed by the compiler if the buffer is never read again. `explicit_bzero()` is the usual fix for that, but a zero-fill ...
++ A plain `memset(buf, 0, len)` in userspace can be removed by the compiler if the buffer is never read again. `explicit_bzero()` is the usual fix for that, but a ...
 ~~~
 
 **MODERATE** sqe->cmd is a byte array with 16 usable bytes, not eight __u64. Copying 64 bytes into a normal 64-byte SQE, as the comment allows, would overwrite the next queue entries. Source: <https://raw.githubusercontent.com/torvalds/linux/v7.0/include/uapi/linux/io_uring.h>
@@ -2513,7 +2513,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - you minimize the number of context switches between userspace and kernel space, reducing both performance overhead and the attack surface.
-+ ... ntext switches between userspace and kernel space, reducing performance overhead. This doesn't shrink the attack surface: each handler is new kernel code that userspace c ...
++ ... ntext switches between userspace and kernel space, reducing performance overhead. This doesn't shrink the attack surface: each handler is new kernel code that userspace ...
 ~~~
 
 **COSMETIC** perror() after io_uring_submit prints the wrong error. liburing returns -errno and doesn't promise to set errno. Fixed in 2 places; the first is shown. Source: <https://raw.githubusercontent.com/axboe/liburing/master/man/io_uring_submit.3> <https://raw.githubusercontent.com/axboe/liburing/master/man/io_uring_wait_cqe.3>
@@ -2672,7 +2672,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - We're particularly interested in the `target` argument, as a container escape often involves mounting the host's root (`/`) or other sensitive host directories.
-+ We're particularly interested in the `source` argument: `target` is only a path inside the container's own mount namespace, while an escape that mounts the host's root fi ...
++ We're particularly interested in the `source` argument: `target` is only a path inside the container's own mount namespace, while an escape that mounts the host's root ...
 ~~~
 
 **CENTRAL** Step 2 describes the rule by target path. Matches the corrected rule. Source: <https://github.com/falcosecurity/libs/blob/master/driver/event_table.c>
@@ -2707,7 +2707,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - attempted to mount a sensitive host directory (Target: /host_root, Source: /dev/sda1, Type: ext4) from process mount (PID: 12345) on host <hostname>.
-+ attempted to mount a host block device (Syscall: fsconfig, Args: <arguments, including /dev/sda1>) with command "mount /dev/sda1 /host_root" from process mount (PID: 1234 ...
++ attempted to mount a host block device (Syscall: fsconfig, Args: <arguments, including /dev/sda1>) with command "mount /dev/sda1 /host_root" from process mount (PID: ...
 ~~~
 
 **CENTRAL** Takeaways recommend the invented fd.target field. fd.target is not a Falco field; fd.name is. Source: <https://github.com/falcosecurity/libs/blob/master/userspace/libsinsp/sinsp_filtercheck_fd.cpp>
@@ -2739,21 +2739,21 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Including these in the main `go.mod` means they'll be resolved and potentially compiled into your production binary, even if unused.
-+ Listing these in the main `go.mod` means they'll be resolved and downloaded by `go mod download`. They only end up in your production binary if a package in that build ac ...
++ Listing these in the main `go.mod` means they'll be resolved and downloaded by `go mod download`. They only end up in your production binary if a package in that build ...
 ~~~
 
 **CENTRAL** go mod tidy does not mark test-only modules as // indirect. A module your tests import directly is a direct requirement. A reader auditing for `// indirect` to find test-only modules would find the wrong ones. Source: <https://raw.githubusercontent.com/golang/website/master/_content/ref/mod.md>
 
 ~~~diff
 - If a package is *only* imported by `_test.go` files, `go mod tidy` will mark it as `// indirect` and it will not be included in the production binary.
-+ If a package is *only* imported by `_test.go` files, it will not be included in the production binary, although `go mod tidy` keeps its module in `go.mod` as a normal dir ...
++ If a package is *only* imported by `_test.go` files, it will not be included in the production binary, although `go mod tidy` keeps its module in `go.mod` as a normal ...
 ~~~
 
 **CENTRAL** go mod tidy keeps tag-only modules as direct requirements. tidy ignores build tags (except `ignore`), so it puts lib/pq straight back as a direct requirement. The step as written never gives the stated result. Source: <https://raw.githubusercontent.com/golang/website/master/_content/ref/mod.md>
 
 ~~~diff
-- 4.  **Update `go.mod`:** Remove the direct `require` for `github.com/lib/pq`. Run `go mod tidy`. Go will now mark `github.com/lib/pq` as `// indirect` if it's only pulled ...
-+ 4.  **Update `go.mod`:** Run `go mod tidy`. Expect `github.com/lib/pq` to stay in `go.mod` as a normal requirement: `go mod tidy` acts as if all build tags are enabled, s ...
+- 4.  **Update `go.mod`:** Remove the direct `require` for `github.com/lib/pq`. Run `go mod tidy`. Go will now mark `github.com/lib/pq` as `// indirect` if it's only ...
++ 4.  **Update `go.mod`:** Run `go mod tidy`. Expect `github.com/lib/pq` to stay in `go.mod` as a normal requirement: `go mod tidy` acts as if all build tags are enabled, ...
 ~~~
 
 **MODERATE** Listed modules are not all linked into the binary. go.mod lists modules; go build compiles only the packages in the import graph of the target. An unused requirement adds no bytes. Source: <https://pkg.go.dev/cmd/go>
@@ -2769,7 +2769,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - This approach means you'd run tests from the `test` directory or use specific `go test -modfile=test/go.mod` commands, which can be cumbersome.
-+ ... is approach means you'd run tests from the `test` directory (`cd test && go test ./...`), because `go test ./...` at the root skips nested modules, which can be cumbersom ...
++ ... is approach means you'd run tests from the `test` directory (`cd test && go test ./...`), because `go test ./...` at the root skips nested modules, which can be ...
 ~~~
 
 **MODERATE** Build tags select whole files, not sections of code. Build constraints work per file. There is no in-file conditional compilation in Go. Source: <https://pkg.go.dev/cmd/go>
@@ -2782,8 +2782,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** go mod download still fetches modules behind build tags. `go mod download` works from go.mod, not from build tags, so lib/pq and testify are still pulled in the builder. Source: <https://pkg.go.dev/cmd/go>
 
 ~~~diff
-- you ensure that the `go mod download` and `go build` steps in your builder stage only pull in and compile what is absolutely necessary for your target environment. This t ...
-+ you ensure that the `go build` step in your builder stage only compiles what is absolutely necessary for your target environment. (`go mod download` still fetches every m ...
+- you ensure that the `go mod download` and `go build` steps in your builder stage only pull in and compile what is absolutely necessary for your target environment. This ...
++ you ensure that the `go build` step in your builder stage only compiles what is absolutely necessary for your target environment. (`go mod download` still fetches every ...
 ~~~
 
 **COSMETIC** production-tag is not a valid build tag name. Hyphens are not allowed in build tags. A file with `//go:build production-tag` fails with "invalid syntax at -" (tried with go 1.27.5). Source: <https://raw.githubusercontent.com/golang/go/master/src/go/build/constraint/expr.go>
@@ -2813,14 +2813,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Lock `/wp-admin/` to VPN or office ranges.
-+ Lock `/wp-admin/` to VPN or office ranges. That alone won't stop this attack, which requests staged installer files under `/wp-content/upgrade/`, so deny web access to th ...
++ Lock `/wp-admin/` to VPN or office ranges. That alone won't stop this attack, which requests staged installer files under `/wp-content/upgrade/`, so deny web access to ...
 ~~~
 
 **CENTRAL** "Works no matter which component" is untrue: attack path is wp-content/upgrade. The flaw is a race against staged core files during an upgrade, and the post's own cited article already said so. The post never looks at or blocks that path, so its hunt and stopgaps would miss the attack. Source: <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/119xxx/CVE-2026-119977.json>
 
 ~~~diff
 - Everything below works no matter which component turns out to be the culprit.
-+ Most of what follows works no matter which component turns out to be the culprit, but the reported attack goes through web-reachable staging copies of core under `wp-cont ...
++ Most of what follows works no matter which component turns out to be the culprit, but the reported attack goes through web-reachable staging copies of core under ...
 ~~~
 
 **CENTRAL** Log hunt skips wp-content/upgrade, the path the attackers request. The reported sign of this attack is requests to PHP files under wp-content/upgrade, and none of the post's log searches would show them. Source: <https://thehackernews.com/2026/10/wordpress-rce-flaw-draws-nearly-63000.html>
@@ -2836,7 +2836,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The flaw **does not have a CVE identifier**. That last point matters more than it sounds, and I'll explain why below.
-+ The flaw **shipped without a CVE identifier**: CVE-2026-119977 was only published on October 31, three days after the patch. That gap matters more than it sounds, and I'l ...
++ The flaw **shipped without a CVE identifier**: CVE-2026-119977 was only published on October 31, three days after the patch. That gap matters more than it sounds, and ...
 ~~~
 
 **MODERATE** Text points at the REST API although the reported vector is the upgrade process. The CVE record names the upgrade staging path as the cause, not the REST API. Leaving it open sends the reader to the wrong logs. Source: <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/119xxx/CVE-2026-119977.json>
@@ -2958,14 +2958,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Look closely at publisher names. Lookalike publishers are the usual way a trojan hides next to the legitimate extension.
-+ Don't rely on the publisher name here. Lookalike publishers are the usual way a trojan hides, but these tampered builds carried Anthropic's real identifier, so the versio ...
++ Don't rely on the publisher name here. Lookalike publishers are the usual way a trojan hides, but these tampered builds carried Anthropic's real identifier, so the ...
 ~~~
 
 **MODERATE** Extension ID, versions, window and IOCs were already public. The post says details are thin and leaves out the identifier, versions, window and indicators. Cursor published all of them on October 29 and 30, more than two weeks before the post. Fixed in 2 places; the first is shown. Source: <https://cursor.com/blog/claude-code-extension-security-notice>
 
 ~~~diff
-- The public details are thin so far. Cursor's advisory should be your source of truth for the exact extension identifier, affected versions, the exposure window, and any i ...
-+ Cursor's [security notice](https://cursor.com/blog/claude-code-extension-security-notice) should be your source of truth. It names the tampered builds as `Anthropic.claud ...
+- The public details are thin so far. Cursor's advisory should be your source of truth for the exact extension identifier, affected versions, the exposure window, and any ...
++ Cursor's [security notice](https://cursor.com/blog/claude-code-extension-security-notice) should be your source of truth. It names the tampered builds as ...
 ~~~
 
 **MODERATE** Scheduled task filter compares text with a date and always matches. Date on a scheduled task is a string, so PowerShell turns the right side into text like 11/25/2026 and compares characters; any 2026-... or 2019-... value sorts higher and passes. Tasks with no Date are silently dropped. _Medium confidence._ Source: <https://learn.microsoft.com/en-us/windows/win32/taskschd/registrationinfo-date>
@@ -3081,7 +3081,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - As an Exchange transport rule, a quarantine-for-review approach looks like this:
-+ As an Exchange transport rule, a hold-for-review approach looks like this. The `-Quarantine` action works only on Edge Transport servers, so this version holds matches fo ...
++ As an Exchange transport rule, a hold-for-review approach looks like this. The `-Quarantine` action works only on Edge Transport servers, so this version holds matches ...
 ~~~
 
 **CENTRAL** Quarantine action does not exist on Exchange Mailbox servers (code). Same error in the command. ModerateMessageByUser is available on Mailbox servers and holds the message until a moderator approves it. Source: <https://learn.microsoft.com/en-us/Exchange/policy-and-compliance/mail-flow-rules/actions>
@@ -3136,7 +3136,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - That's why the script also captures `CurrentBuild.UBR`. Compare it against the fixed build in the advisory.
-+ That's why the script also captures `CurrentBuild.UBR`, which you can compare against a fixed Windows build. It doesn't prove the .NET fix is there: on Windows Server 201 ...
++ That's why the script also captures `CurrentBuild.UBR`, which you can compare against a fixed Windows build. It doesn't prove the .NET fix is there: on Windows Server ...
 ~~~
 
 ### F5 BIG-IP APM and AI Guardrails Zero-Days: Find, Patch, and Hunt
@@ -3207,8 +3207,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Trusted hosts is an official workaround, but only if set on every admin. Fortinet's advisory, public two days before the post, names trusted hosts as a workaround and says it fails if any one admin is left open. The post says not to count on it and shows it on one account only. Source: <https://fortiguard.fortinet.com/psirt/FG-IR-26-290>
 
 ~~~diff
-- Configure this anyway as defense in depth. Do **not** count on it to stop an authentication bypass. Login-time checks are exactly the kind of control a CWE-287 flaw may s ...
-+ Configure this on **every** admin account, not just one. [Fortinet's advisory](https://fortiguard.fortinet.com/psirt/FG-IR-26-290) lists trusted hosts on all administrato ...
+- Configure this anyway as defense in depth. Do **not** count on it to stop an authentication bypass. Login-time checks are exactly the kind of control a CWE-287 flaw may ...
++ Configure this on **every** admin account, not just one. [Fortinet's advisory](https://fortiguard.fortinet.com/psirt/FG-IR-26-290) lists trusted hosts on all ...
 ~~~
 
 **MODERATE** Checklist: trusted hosts must cover every admin account. Same point as the section above: one unrestricted admin account undoes the workaround. Source: <https://fortiguard.fortinet.com/psirt/FG-IR-26-290>
@@ -3338,7 +3338,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - You need to register your `scheduler_class` with the kernel's scheduler framework. This is typically done during module initialization.
-+ The kernel has no function for registering a `sched_class`, and you can't add one from a loadable module. A new class has to be compiled into the kernel: you define it wi ...
++ The kernel has no function for registering a `sched_class`, and you can't add one from a loadable module. A new class has to be compiled into the kernel: you define it ...
 ~~~
 
 **CENTRAL** register_scheduler_class() and the .next field don't exist; the module can't build. register_scheduler_class() and unregister_scheduler_class() are invented, and the .next field was removed in 5.9. sched_ext is the supported way to load a scheduler at runtime. Source: <https://raw.githubusercontent.com/torvalds/linux/v7.0/kernel/sched/sched.h>
@@ -3362,15 +3362,15 @@ shortened; the pull request diff has them whole.
 **MODERATE** Primary scheduler is EEVDF, and SCHED_DEADLINE is missing from the real-time policies. The default class moved to EEVDF from 6.6. The list of real-time policies leaves out SCHED_DEADLINE, the one built for per-task runtime and deadline guarantees. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man7/sched.7>
 
 ~~~diff
-- The primary scheduler for normal tasks is CFS. It aims to give each task a "fair" share of CPU time. For real-time tasks, Linux provides the `SCHED_FIFO` (First-In, First ...
-+ The primary scheduler for normal tasks is EEVDF (Earliest Eligible Virtual Deadline First), which began replacing CFS in kernel 6.6. It aims to give each task a "fair" sh ...
+- The primary scheduler for normal tasks is CFS. It aims to give each task a "fair" share of CPU time. For real-time tasks, Linux provides the `SCHED_FIFO` (First-In, ...
++ The primary scheduler for normal tasks is EEVDF (Earliest Eligible Virtual Deadline First), which began replacing CFS in kernel 6.6. It aims to give each task a "fair" ...
 ~~~
 
 **MODERATE** EDF is listed as a reason to write a scheduler, but mainline already has it. Linux has shipped an EDF scheduler, SCHED_DEADLINE, since 3.14. A reader would build a kernel scheduler for something they can request with sched_setattr(). Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man7/sched.7>
 
 ~~~diff
 - Implementing algorithms like Earliest Deadline First (EDF), Rate Monotonic Scheduling (RMS), or custom algorithms that better suit your application's timing constraints.
-+ Implementing algorithms like Rate Monotonic Scheduling (RMS) or custom algorithms that better suit your application's timing constraints. (For Earliest Deadline First, tr ...
++ Implementing algorithms like Rate Monotonic Scheduling (RMS) or custom algorithms that better suit your application's timing constraints. (For Earliest Deadline First, ...
 ~~~
 
 **MODERATE** set_curr_task was replaced by set_next_task in kernel 5.4. The set_curr_task callback is in 5.3 and gone in 5.4, where set_next_task replaces it. Code that sets .set_curr_task won't compile today. Source: <https://raw.githubusercontent.com/torvalds/linux/v7.0/kernel/sched/sched.h>
@@ -3395,13 +3395,13 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - 4.  **Secure `ptrace()`:** Attach a debugger or tracing tool to a process using its pidfd, ensuring you're always debugging the intended target.
-+ 4.  **Borrowing File Descriptors:** Duplicate an open file descriptor from the target process with `pidfd_getfd()` (kernel 5.6 and newer), subject to a ptrace access chec ...
++ 4.  **Borrowing File Descriptors:** Duplicate an open file descriptor from the target process with `pidfd_getfd()` (kernel 5.6 and newer), subject to a ptrace access ...
 ~~~
 
 **CENTRAL** pidfd_open() does no permission check and CAP_SYS_PTRACE plays no part. The syscall checks only the flags and that the PID exists. Tested here: an unprivileged user opened a pidfd for root's PID 1, and only sending a signal through it was refused. A service that treats a pidfd as proof of permission would be wrong. Source: <https://raw.githubusercontent.com/torvalds/linux/v6.12/kernel/pid.c>
 
 ~~~diff
-- *   **Permissions:** You can only open a pidfd for processes you have permission to observe (typically, your own processes or processes in the same user namespace). The ` ...
+- *   **Permissions:** You can only open a pidfd for processes you have permission to observe (typically, your own processes or processes in the same user namespace). The ...
 + *   **Permissions:** `pidfd_open()` itself does no permission check: you can open a pidfd for any process visible in your PID namespace, whoever owns it. The checks come ...
 ~~~
 
@@ -3409,7 +3409,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - you still need to call `waitpid()` or `waitid()` on the original PID to reap the zombie process and retrieve its exit status.
-+ you still need to reap the zombie process and retrieve its exit status, either with `waitpid()` on the original PID or, since Linux 5.4, with `waitid(P_PIDFD, pidfd, ...) ...
++ you still need to reap the zombie process and retrieve its exit status, either with `waitpid()` on the original PID or, since Linux 5.4, with `waitid(P_PIDFD, pidfd, ...
 ~~~
 
 **MODERATE** pidfd_open() has no permission error. The man page lists EINVAL, EMFILE, ENFILE, ENODEV, ENOMEM and ESRCH. There is no permission error, so code that waits for one is wrong. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man2/pidfd_open.2>
@@ -3429,7 +3429,7 @@ shortened; the pull request diff has them whole.
 - Now, run this script and immediately move its PID to the cgroup:
 - # In one terminal:
 - (5 more lines)
-+ Now, run this script from inside the cgroup. Memory is charged to the cgroup a process is in when it allocates, and it isn't moved if the process migrates later, so the p ...
++ Now, run this script from inside the cgroup. Memory is charged to the cgroup a process is in when it allocates, and it isn't moved if the process migrates later, so the ...
 + # Lift memory.high and disable swap for the group, so the script reaches memory.max
 + (4 more lines)
 ~~~
@@ -3440,7 +3440,7 @@ shortened; the pull request diff has them whole.
 - To test this, run `stress` in the background and move it to the cgroup:
 - # In one terminal:
 - (5 more lines)
-+ To test this, start `stress` from inside the cgroup. It forks a worker process to do the work, and moving only the parent's PID afterwards would leave that worker uncappe ...
++ To test this, start `stress` from inside the cgroup. It forks a worker process to do the work, and moving only the parent's PID afterwards would leave that worker ...
 + sh -c 'echo $$ | sudo tee /sys/fs/cgroup/my_tenant_group/cgroup.procs; exec stress -c 1'
 ~~~
 
@@ -3476,7 +3476,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - cgroups v2 also offers controllers for I/O (`io`), network (`net_cls`, `net_prio`), and more. The principles remain the same:
-+ cgroups v2 also offers controllers for I/O (`io`), process counts (`pids`), CPU and memory-node placement (`cpuset`), and more. There is no network controller: v1's `net_ ...
++ cgroups v2 also offers controllers for I/O (`io`), process counts (`pids`), CPU and memory-node placement (`cpuset`), and more. There is no network controller: v1's ...
 ~~~
 
 **COSMETIC** 214748364 bytes is not 200 MB on the post's own scale (value). The post counts 268435456 bytes as 256 MB, so 200 MB is 200 x 1048576 = 209715200. 214748364 is about 205 MB. Source: <https://raw.githubusercontent.com/torvalds/linux/v7.0/Documentation/admin-guide/cgroup-v2.rst>
@@ -3573,7 +3573,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - ... ke a `.wasm` module and compile it into a platform-specific object file (`.o` on Linux/macOS, `.obj` on Windows) or even a shared library (`.so`, `.dylib`, `.dll`). This ...
-+ ... ke a `.wasm` module and compile it into a platform-specific pre-compiled artifact, by default a `.cwasm` file. This is Wasmtime's own format (an ELF file on every platfor ...
++ ... ke a `.wasm` module and compile it into a platform-specific pre-compiled artifact, by default a `.cwasm` file. This is Wasmtime's own format (an ELF file on every ...
 ~~~
 
 **CENTRAL** Compile command names its output as a shared library. The output is a Wasmtime artifact, not a .so; its normal extension is .cwasm. Source: <https://raw.githubusercontent.com/bytecodealliance/wasmtime/v49.0.1/src/commands/compile.rs>
@@ -3594,7 +3594,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - can load this pre-compiled module instead of the raw `.wasm` file.
-+ ... ad this pre-compiled module instead of the raw `.wasm` file. The host must use the same Wasmtime version, with compatible engine settings, as the CLI that compiled it; ot ...
++ ... ad this pre-compiled module instead of the raw `.wasm` file. The host must use the same Wasmtime version, with compatible engine settings, as the CLI that compiled it; ...
 ~~~
 
 **CENTRAL** Module::from_file cannot load a pre-compiled module. Module::from_file compiles .wasm or .wat input and rejects a pre-compiled artifact, so the main example fails at this line. The loader is the unsafe Module::deserialize_file, and it can run arbitrary code from a file you do not trust. Source: <https://static.crates.io/crates/wasmtime/wasmtime-49.0.1.crate>
@@ -3625,7 +3625,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - This will produce `target/wasm32-unknown-unknown/release/my_wasm_module.wasm`.
-+ With `crate-type = ["cdylib"]` set under `[lib]` in `Cargo.toml` (a plain library crate builds only an `.rlib`), this will produce `target/wasm32-unknown-unknown/release/ ...
++ With `crate-type = ["cdylib"]` set under `[lib]` in `Cargo.toml` (a plain library crate builds only an `.rlib`), this will produce ...
 ~~~
 
 **COSMETIC** #[no_mangle] is an error in new (2024 edition) projects: greet. A project made with current cargo uses the 2024 edition, where the bare attribute fails with "unsafe attribute used without unsafe" (reproduced). The new form also compiles in the 2021 edition. Source: <https://raw.githubusercontent.com/rust-lang/edition-guide/master/src/rust-2024/unsafe-attributes.md>
@@ -3649,8 +3649,8 @@ shortened; the pull request diff has them whole.
 **CENTRAL** MOVE_MOUNT_F_RECURSIVE does not exist and EMPTY_PATH is misdescribed. The kernel header defines no MOVE_MOUNT_F_RECURSIVE, so code using it does not compile. The F_ flags cover only the source path; the destination has its own T_ flags. Source: <https://raw.githubusercontent.com/torvalds/linux/v6.12/include/uapi/linux/mount.h>
 
 ~~~diff
-- ... flags include `MOVE_MOUNT_F_EMPTY_PATH` (if `from_pathname` and `to_pathname` are empty strings, `from_dfd` and `to_dfd` are assumed to be directory FDs of the mountpoint ...
-+ ... flags include `MOVE_MOUNT_F_EMPTY_PATH` (if `from_pathname` is an empty string, `from_dfd` itself refers to the mount to move; `MOVE_MOUNT_T_EMPTY_PATH` does the same for ...
+- ... flags include `MOVE_MOUNT_F_EMPTY_PATH` (if `from_pathname` and `to_pathname` are empty strings, `from_dfd` and `to_dfd` are assumed to be directory FDs of the ...
++ ... flags include `MOVE_MOUNT_F_EMPTY_PATH` (if `from_pathname` is an empty string, `from_dfd` itself refers to the mount to move; `MOVE_MOUNT_T_EMPTY_PATH` does the same ...
 ~~~
 
 **CENTRAL** Rootfs swap: the old root must go under the new root. The switch is done by pivot_root(), which requires the place for the old root to be at or below the new root. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man2/pivot_root.2>
@@ -3673,7 +3673,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - However, `move_mount()` provides the atomic primitive for the filesystem switch.
-+ Here `move_mount()` helps to put the prepared rootfs mount in position, and `pivot_root()` performs the switch itself. Processes whose root or working directory was the o ...
++ Here `move_mount()` helps to put the prepared rootfs mount in position, and `pivot_root()` performs the switch itself. Processes whose root or working directory was the ...
 ~~~
 
 **CENTRAL** Demo tries to move a directory that is not a mountpoint, so it fails. Only /mnt/source/sub was a mount. "mount --move /mnt/source /mnt/destination" then fails with "wrong fs type, bad option" (reproduced). With a tmpfs on /mnt/source the script works (tested). Source: <https://raw.githubusercontent.com/util-linux/util-linux/master/sys-utils/mount.8.adoc>
@@ -3706,7 +3706,7 @@ shortened; the pull request diff has them whole.
 **CENTRAL** mount --move does not use renameat2 with RENAME_MNT. RENAME_MNT is invented. Both ways can move a mount onto a non-empty directory, so that is no advantage of move_mount. Source: <https://raw.githubusercontent.com/torvalds/linux/v6.12/include/uapi/linux/fs.h>
 
 ~~~diff
-- It effectively moves the mountpoint and its subtree. **Note:** While `mount --move` uses `renameat2(2)` with `RENAME_MNT` under the hood, `move_mount(2)` offers more dire ...
+- It effectively moves the mountpoint and its subtree. **Note:** While `mount --move` uses `renameat2(2)` with `RENAME_MNT` under the hood, `move_mount(2)` offers more ...
 + It moves the mountpoint and its subtree. **Note:** While `mount --move` uses `mount(2)` with `MS_MOVE` (or `move_mount(2)` itself in newer util-linux releases) under the ...
 ~~~
 
@@ -3749,7 +3749,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Dynamically re-parent a sensitive mountpoint to a more restricted location or a new, isolated mount namespace.
-+ ... -parent a sensitive mountpoint to a more restricted location. To place it in another mount namespace, clone it with `open_tree()` and `OPEN_TREE_CLONE`, enter that namesp ...
++ ... -parent a sensitive mountpoint to a more restricted location. To place it in another mount namespace, clone it with `open_tree()` and `OPEN_TREE_CLONE`, enter that ...
 ~~~
 
 ### Pinpointing Elusive Network Glitches with `perf trace` and `tc qdisc
@@ -3877,7 +3877,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Wait, what? `main.main.func1`? This isn't immediately helpful. This is because `new([1024]byte)` is an intrinsic operation. Let's try `list main.main`:
-+ `top` points at `main.main`, but not at the line. (The total isn't exactly 10MB because the heap profiler samples allocations, by default about once per 512KB.) Let's try ...
++ `top` points at `main.main`, but not at the line. (The total isn't exactly 10MB because the heap profiler samples allocations, by default about once per 512KB.) Let's ...
 ~~~
 
 **CENTRAL** Sample list output does not match the program. Line numbers and totals did not match the program in the post. The new listing is real output from the corrected program, with the line numbers it has in the post. Source: <https://raw.githubusercontent.com/golang/go/master/src/runtime/pprof/pprof.go>
@@ -3934,8 +3934,8 @@ shortened; the pull request diff has them whole.
 **CENTRAL** Paragraph on reading the trace builds on the wrong meaning. The early cycles run while the slice is filling, and gctrace prints no "freed" number. The replacement describes the real output above. Source: <https://raw.githubusercontent.com/golang/go/master/src/runtime/extern.go>
 
 ~~~diff
-- In our leaky example, you'll notice that the `4->4->0 MB` line for heap sizes doesn't change much initially, because the `leakSlice` is being populated *after* these earl ...
-+ In our leaky example, watch the third number: the live heap goes from `2` to `5` to `10` MB and never comes back down, because `leakSlice` still references every block. ( ...
+- In our leaky example, you'll notice that the `4->4->0 MB` line for heap sizes doesn't change much initially, because the `leakSlice` is being populated *after* these ...
++ In our leaky example, watch the third number: the live heap goes from `2` to `5` to `10` MB and never comes back down, because `leakSlice` still references every block. ...
 ~~~
 
 **CENTRAL** Redirecting go tool pprof does not save a profile (initial). go tool pprof opens its interactive shell and writes only the "(pprof)" prompt to stdout, so the file is not a profile and the -diff_base step fails (reproduced). Downloading the endpoint gives a real one. Fixed in 2 places; the first is shown. Source: <https://raw.githubusercontent.com/golang/go/master/src/net/http/pprof/pprof.go>
@@ -4005,7 +4005,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - In these cases, explicitly setting `GOMAXPROCS` to the CPU limit (e.g., `GOMAXPROCS=2`) is crucial.
-+ On those versions, explicitly setting `GOMAXPROCS` to the CPU limit (e.g., `GOMAXPROCS=2`) is crucial. From Go 1.25 the runtime reads the cgroup CPU limit itself on Linux ...
++ On those versions, explicitly setting `GOMAXPROCS` to the CPU limit (e.g., `GOMAXPROCS=2`) is crucial. From Go 1.25 the runtime reads the cgroup CPU limit itself on ...
 ~~~
 
 **CENTRAL** Takeaway repeats the pre-1.25 container advice. Same outdated advice as in the Kubernetes item. Source: <https://go.dev/doc/go1.25>
@@ -4026,7 +4026,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - ... ed from the Go scheduler's pool until the CGO call returns. In such scenarios, if you have many concurrent CGO calls, you might need to *increase* `GOMAXPROCS` to ensure ...
-+ ... ed from the Go scheduler's pool until the CGO call returns. The runtime treats this like a blocking system call: the `P` can be handed to another `M`, and the runtime sta ...
++ ... ed from the Go scheduler's pool until the CGO call returns. The runtime treats this like a blocking system call: the `P` can be handed to another `M`, and the runtime ...
 ~~~
 
 **MODERATE** The execution trace is a separate tool from pprof. The tracer that shows scheduling latency is go tool trace; it is not a pprof mode. Source: <https://go.dev/doc/diagnostics>
@@ -4050,8 +4050,8 @@ shortened; the pull request diff has them whole.
 **CENTRAL** SmmRegisterProtocol does not exist. There is no SmmRegisterProtocol service (SmmRegisterProtocolNotify exists but only watches for protocol installs). Someone searching a binary for it finds nothing. Source: <https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Pi/PiSmmCis.h>
 
 ~~~diff
-- SMM drivers typically register an SMI handler using `SmmRegisterProtocol`. We'd look for calls to `gSmst->SmiHandlerRegister` or similar functions within the driver's ent ...
-+ SMM drivers typically register an SMI handler using `gSmst->SmiHandlerRegister`, or the `Register` function of `EFI_SMM_SW_DISPATCH2_PROTOCOL` for software SMIs. We'd loo ...
+- SMM drivers typically register an SMI handler using `SmmRegisterProtocol`. We'd look for calls to `gSmst->SmiHandlerRegister` or similar functions within the driver's ...
++ SMM drivers typically register an SMI handler using `gSmst->SmiHandlerRegister`, or the `Register` function of `EFI_SMM_SW_DISPATCH2_PROTOCOL` for software SMIs. We'd ...
 ~~~
 
 **CENTRAL** The payload length misses the saved RBP, so it cannot reach the return address. With the buffer at RBP-0x80 and the return address at RBP+0x8, the distance is 0x88 (136) bytes. The post's 136-byte payload ends exactly at the return address and never touches it. Source: <https://github.com/hjl-tools/x86-psABI/blob/master/low-level-sys-info.tex>
@@ -4089,7 +4089,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - we'd trace its logic to see how it dispatches calls based on ACPI method GUIDs or specific ACPI opcodes.
-+ we'd trace its logic to see how it dispatches calls: by the software SMI value written to the command port, or by the handler GUID passed to `SmiHandlerRegister`. The mat ...
++ we'd trace its logic to see how it dispatches calls: by the software SMI value written to the command port, or by the handler GUID passed to `SmiHandlerRegister`. The ...
 ~~~
 
 **MODERATE** A method is found by its SMI value, not by a GUID. Same error as the previous step. Source: <https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/SmmSwDispatch2.h>
@@ -4121,7 +4121,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The first step is often to disable `SMBASELOCK` and `SMM_CODE_ACCESS_CHK` to allow modification of SMM code.
-+ Hardware checks can get in the way here. On Intel, `SMM_CODE_CHK_EN` makes the CPU raise a machine check when SMM tries to execute code outside the range protected by SMR ...
++ Hardware checks can get in the way here. On Intel, `SMM_CODE_CHK_EN` makes the CPU raise a machine check when SMM tries to execute code outside the range protected by ...
 ~~~
 
 **COSMETIC** /dev/acpi_thermal is not a real device. Linux has no /dev/acpi_thermal. acpi_call is the known way to run an ACPI method from user space. Source: <https://github.com/mkottman/acpi_call>
@@ -4238,7 +4238,7 @@ shortened; the pull request diff has them whole.
 - Check if the `kube-slice` controller and gateway pods are healthy in both clusters.
 - # In both clusters
 - (3 more lines)
-+ The `kube-slice` operator and gateway pods run in each worker cluster, in the `kubeslice-system` namespace. The controller runs in the `kubeslice-controller` namespace of ...
++ The `kube-slice` operator and gateway pods run in each worker cluster, in the `kubeslice-system` namespace. The controller runs in the `kubeslice-controller` namespace ...
 + # In both worker clusters
 + (5 more lines)
 ~~~
@@ -4249,7 +4249,7 @@ shortened; the pull request diff has them whole.
 - `kube-slice` uses a custom resource called `NetworkSlice` to define the network segments that are exposed between clusters.
 - kubectl get networkslices -n kube-slice-system
 - (2 more lines)
-+ `kube-slice` uses custom resources called `Slice` and `SliceGateway` in each worker cluster to describe the slice and its tunnels, and `ServiceExport` and `ServiceImport` ...
++ `kube-slice` uses custom resources called `Slice` and `SliceGateway` in each worker cluster to describe the slice and its tunnels, and `ServiceExport` and ...
 + kubectl get slice,slicegw -n kubeslice-system
 + (2 more lines)
 ~~~
@@ -4269,10 +4269,10 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - If handshakes are not happening, check:
-- *   **Firewall rules:** Is the WireGuard port (default 51820 UDP) open between the gateway nodes' public IPs in both AWS and GCP? This is a common multi-cloud misconfigur ...
+- *   **Firewall rules:** Is the WireGuard port (default 51820 UDP) open between the gateway nodes' public IPs in both AWS and GCP? This is a common multi-cloud ...
 - (1 more lines)
 + If the tunnel is not up, check:
-+ *   **Firewall rules:** Gateways are exposed as a `NodePort` service over UDP by default. Are those UDP ports open between the gateway nodes' public IPs in both AWS and G ...
++ *   **Firewall rules:** Gateways are exposed as a `NodePort` service over UDP by default. Are those UDP ports open between the gateway nodes' public IPs in both AWS and ...
 + (1 more lines)
 ~~~
 
@@ -4291,7 +4291,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Cilium, with its eBPF magic, handles the actual packet forwarding and policy enforcement within and across clusters (when integrated with `kube-slice`).
-+ Cilium, with its eBPF magic, handles packet forwarding and policy enforcement on the regular network of each cluster. Slice traffic is separate: `kube-slice` uses Network ...
++ Cilium, with its eBPF magic, handles packet forwarding and policy enforcement on the regular network of each cluster. Slice traffic is separate: `kube-slice` uses ...
 ~~~
 
 **CENTRAL** cilium monitor is an agent command and filters by endpoint ID. The cilium CLI on a workstation has no monitor command, and --related-to takes a numeric endpoint ID, so 'pod:frontend-app' is rejected. Source: <https://github.com/cilium/cilium/blob/main/Documentation/cmdref/cilium-dbg_monitor.md>
@@ -4300,7 +4300,7 @@ shortened; the pull request diff has them whole.
 - The `cilium monitor` command gives you a real-time view of packets being processed by Cilium's eBPF programs.
 - # In cluster-aws, from a node where frontend-app is running
 - (1 more lines)
-+ The `cilium-dbg monitor` command (called `cilium monitor` before Cilium 1.15) gives you a real-time view of packets being processed by Cilium's eBPF programs. It runs ins ...
++ The `cilium-dbg monitor` command (called `cilium monitor` before Cilium 1.15) gives you a real-time view of packets being processed by Cilium's eBPF programs. It runs ...
 + # In cluster-aws, find the Cilium agent pod on the node where frontend-app is running
 + (4 more lines)
 ~~~
@@ -4331,7 +4331,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - # In cluster-gcp, check policies affecting backend-api
-- Ensure there's a policy allowing incoming connections from the `frontend-app`'s namespace/label or, more generically, from the `kube-slice` ingress. When using `kube-slic ...
+- Ensure there's a policy allowing incoming connections from the `frontend-app`'s namespace/label or, more generically, from the `kube-slice` ingress. When using ...
 - (21 more lines)
 + # In cluster-gcp, check policies affecting backend-api and the gateway pods
 + kubectl get cnp -n kubeslice-system
@@ -4446,7 +4446,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Running `cargo build` will now generate `greeter.rs` (or similar) in your `target` directory, containing the Rust structs and service traits.
-+ Running `cargo build` will now generate `greeter.rs` in your `target` directory, containing the Rust structs for the messages. This needs the `protoc` compiler on your `P ...
++ Running `cargo build` will now generate `greeter.rs` in your `target` directory, containing the Rust structs for the messages. This needs the `protoc` compiler on your ...
 ~~~
 
 **CENTRAL** The generated certificate is X.509 v1 with no SAN, so rustls refuses it. Run on OpenSSL 3.0 the original command produces a version 1 certificate with no extensions. rustls's verifier accepts only v3 end-entity certificates and matches names against subjectAltName, never the CN, so the handshake fails. The new command was run and yields v3 with the SAN. Source: <https://static.crates.io/crates/rustls-webpki/rustls-webpki-0.101.7.crate>
@@ -4624,7 +4624,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The BIOS (or UEFI) loads the first 512 bytes of our boot sector into memory address `0x7c00`. This is where our bootloader lives.
-+ The BIOS loads the 512-byte boot sector into memory address `0x7c00`. This is where our bootloader lives. UEFI works differently: it loads a PE32+ executable from the EFI ...
++ The BIOS loads the 512-byte boot sector into memory address `0x7c00`. This is where our bootloader lives. UEFI works differently: it loads a PE32+ executable from the ...
 ~~~
 
 **MODERATE** The 11001111b flags are for 32-bit code, not long mode. 0xCF sets the granularity and 32-bit bits and leaves the long mode bit clear. A 64-bit code segment needs 0xAF and its own descriptor. Source: <https://raw.githubusercontent.com/torvalds/linux/master/arch/x86/include/asm/desc_defs.h>
@@ -4638,7 +4638,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - This snippet is highly simplified. A real bootloader would
-+ This snippet is highly simplified, and it won't assemble until you write the `error_disk_read` and `enable_long_mode_and_jump_to_kernel` routines it refers to. A real boo ...
++ This snippet is highly simplified, and it won't assemble until you write the `error_disk_read` and `enable_long_mode_and_jump_to_kernel` routines it refers to. A real ...
 ~~~
 
 ### Demystifying Userfaultfd for Secure Container Paging
@@ -4735,14 +4735,14 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - unless absolutely necessary, or even detect and prevent unauthorized memory access attempts.
-+ unless absolutely necessary. It isn't an access check, though: in missing-page mode the handler is notified only when a page isn't there yet, and later reads and writes t ...
++ unless absolutely necessary. It isn't an access check, though: in missing-page mode the handler is notified only when a page isn't there yet, and later reads and writes ...
 ~~~
 
 **MODERATE** Docker's default seccomp profile blocks userfaultfd inside containers. A reader following this in a default Docker container gets EPERM. The syscall is blocked on purpose, so the post should say what allowing it costs. Source: <https://raw.githubusercontent.com/docker/docs/main/content/manuals/engine/security/seccomp.md>
 
 ~~~diff
 - However, you can leverage it within user-space applications running *inside* containers to manage their own memory more effectively.
-+ You can also leverage it within user-space applications running *inside* containers to manage their own memory more effectively, but Docker's default seccomp profile bloc ...
++ You can also leverage it within user-space applications running *inside* containers to manage their own memory more effectively, but Docker's default seccomp profile ...
 ~~~
 
 ### Building a Secure and Performant TLS Proxy in Rust with Tokio Rustls and Hyper
@@ -4873,8 +4873,8 @@ shortened; the pull request diff has them whole.
 **MODERATE** Privileged mode and CNI claim in the explanation are wrong. tcpdump needs CAP_NET_RAW, not a privileged container. Calling privileged "required" leads readers to run a container with near-full node access beside a production app. The capability is a kernel matter and does not depend on the CNI plugin. Source: <https://raw.githubusercontent.com/mkerrisk/man-pages/master/man7/packet.7>
 
 ~~~diff
-- *   `securityContext: privileged: true`: This is often necessary for `tcpdump` to access the network interfaces within the pod's network namespace. Be mindful of security ...
-+ *   `securityContext` with `NET_RAW`: `tcpdump` needs the `CAP_NET_RAW` capability to capture traffic within the pod's network namespace. It does not need `privileged: tr ...
+- *   `securityContext: privileged: true`: This is often necessary for `tcpdump` to access the network interfaces within the pod's network namespace. Be mindful of ...
++ *   `securityContext` with `NET_RAW`: `tcpdump` needs the `CAP_NET_RAW` capability to capture traffic within the pod's network namespace. It does not need `privileged: ...
 ~~~
 
 **MODERATE** DaemonSet restart overwrites the capture file. When the container restarts, tcpdump reopens the same file name and wipes the earlier capture, so the promised survival across restarts is false. A timestamp in the name keeps each run. Fixed in 4 places; the first is shown. Source: <https://raw.githubusercontent.com/the-tcpdump-group/libpcap/master/pcap_dump_open.3pcap.in>
@@ -4921,7 +4921,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The second command tells you whether remote access VPN services are enabled on any interface.
-+ ... ther remote access VPN services are enabled on any interface: look for `enable <interface_name>` under `webvpn`, and for `crypto ikev1 enable` or `crypto ikev2 enable`. T ...
++ ... ther remote access VPN services are enabled on any interface: look for `enable <interface_name>` under `webvpn`, and for `crypto ikev1 enable` or `crypto ikev2 enable`. ...
 ~~~
 
 **MODERATE** Collector script doesn't fetch the lines that show SSL VPN is enabled. The script needs the enable &lt;interface_name> lines to tell whether SSL VPN is on. The wider pattern still returns crypto ikev2 enable. Source: <https://www.cisco.com/c/en/us/support/docs/csa/cisco-sa-asaftd-tunnel-dos-s6mgkb75.html>
@@ -4953,7 +4953,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - `sysDescr` is the quickest way to confirm what each device is.
-+ ... ysDescr` is the quickest way to confirm what each device is. On a GS1900 it returns only the model name (such as `GS1900-8HP`), so you still need to read the firmware ver ...
++ ... ysDescr` is the quickest way to confirm what each device is. On a GS1900 it returns only the model name (such as `GS1900-8HP`), so you still need to read the firmware ...
 ~~~
 
 **CENTRAL** Post-reflash version check searches data that never contains the firmware version. The inventory file has no firmware column and sysDescr is just the model, so every switch would be listed as unfixed, patched or not. This is the step that the post calls its main lesson. Source: <https://community.zyxel.com/en/discussion/comment/79151/>
@@ -4971,7 +4971,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - The earlier fix was reported as the 2.90 firmware line.
-+ Both fixes are numbered 2.90. The earlier one is Patch 2 (`2.90(AAHH.2)C0` on the GS1900-8) and the new one is Patch 3 (`2.90(AAHH.3)C0`), so check the whole version stri ...
++ Both fixes are numbered 2.90. The earlier one is Patch 2 (`2.90(AAHH.2)C0` on the GS1900-8) and the new one is Patch 3 (`2.90(AAHH.3)C0`), so check the whole version ...
 ~~~
 
 **MODERATE** grep -B6 is too short to reach the host line, so some switches are dropped. With several ports and two scripts per port, the title line can sit more than six lines below the host line, and that switch silently vanishes from the list. Shown on a sample report laid out in nmap's format, not on a live scan. _Medium confidence._ Source: <https://raw.githubusercontent.com/nmap/nmap/master/output.cc>
@@ -5041,7 +5041,7 @@ shortened; the pull request diff has them whole.
 **CENTRAL** Default sub format changed for repositories created after July 15, 2026. New, renamed and transferred repositories now get owner and repository IDs in the default subject. The post's exact-match policies would refuse them, and its claim that the default uses only names is no longer true. Fixed in 2 places; the first is shown. Source: <https://raw.githubusercontent.com/github/docs/main/content/actions/reference/security/oidc.md>
 
 ~~~diff
-+ That `sub` value is the older, name-only format. Repositories created, renamed, or transferred after July 15, 2026 send `repo:acme-corp@<owner-id>/payments-api@<repo-id>: ...
++ That `sub` value is the older, name-only format. Repositories created, renamed, or transferred after July 15, 2026 send ...
 ~~~
 
 **CENTRAL** Athena query uses a field that AWS's CloudTrail table does not define. The useridentity struct in AWS's documented table has no identityprovider field, so the query fails with an unknown-field error. principalid is in the struct and holds the provider ARN for these events. Source: <https://docs.aws.amazon.com/athena/latest/ug/create-cloudtrail-table-partition-projection.html>
@@ -5065,22 +5065,22 @@ shortened; the pull request diff has them whole.
 **CENTRAL** Branches missing from the version map are wrongly called replacement candidates. A branch can be missing because it is newer than every fix, or because its devices need a newer major version. Following the post, a reader would replace phones that are safe or only need an upgrade. Fixed in 4 places; the first is shown. Source: <https://support.apple.com/126776>
 
 ~~~diff
-- Any major branch missing from that map either received no fix or runs on hardware Apple no longer supports. Those devices aren't patch candidates. They're **replacement** ...
-+ A major branch missing from that map needs a closer look. If it's newer than every branch you listed, check Apple's guidance before you flag it. If it's older, the device ...
+- Any major branch missing from that map either received no fix or runs on hardware Apple no longer supports. Those devices aren't patch candidates. They're ...
++ A major branch missing from that map needs a closer look. If it's newer than every branch you listed, check Apple's guidance before you flag it. If it's older, the ...
 ~~~
 
 **MODERATE** Post says the reporting gives no affected iOS versions, but it does. The article linked at the end of the post states both version ranges, and Apple has had a guidance page since April 2026. A reader would think there is nothing to set thresholds from. Source: <https://thehackernews.com/2026/12/whatsapp-to-force-iphone-users-to.html>
 
 ~~~diff
-- The public reporting I'm working from does not give the exact affected iOS versions, the fixed version, or any CVE identifiers. **Confirm those in Apple's security releas ...
-+ The reporting ties these attacks to two exploit kits: Coruna, which targets iOS 13.0 through 17.2.1, and DarkSword, which targets iOS 18.4 through 18.7. It doesn't give o ...
+- The public reporting I'm working from does not give the exact affected iOS versions, the fixed version, or any CVE identifiers. **Confirm those in Apple's security ...
++ The reporting ties these attacks to two exploit kits: Coruna, which targets iOS 13.0 through 17.2.1, and DarkSword, which targets iOS 18.4 through 18.7. It doesn't give ...
 ~~~
 
 **MODERATE** Intune's legacy iOS update policies are being removed, not just old. Microsoft announced the removal in September 2026, and Apple ended the underlying commands with OS 27. A reader could plan an emergency update on policies that no longer work. _Medium confidence._ Source: <https://mc.merill.net/message/MC1470869>
 
 ~~~diff
 - Legacy iOS update policies still exist for older OS versions.
-+ The legacy MDM-based iOS update policies are deprecated, and Microsoft said it would remove them from the admin center starting with the October 2026 (2610) release, so d ...
++ The legacy MDM-based iOS update policies are deprecated, and Microsoft said it would remove them from the admin center starting with the October 2026 (2610) release, so ...
 ~~~
 
 **MODERATE** KQL externaldata can't read an indicator file from an intranet address. The operator runs in the cloud service and reads from supported storage; it doesn't work when the file sits behind a firewall, as an intranet page does. The query would fail to load the domain list. Source: <https://learn.microsoft.com/en-us/kusto/query/externaldata-operator>
@@ -5145,9 +5145,9 @@ shortened; the pull request diff has them whole.
 **MODERATE** ACL also drops replies to the SVM's own connections. Applied outbound on the SVM's VLAN, the list denies LDAP, DNS and NTP answers as well. Directory logins to the SVM can break mid-incident and the deny log fills with normal replies. _Medium confidence._ Source: <https://www.cisco.com/c/en/us/support/docs/ip/access-lists/26448-ACLsamples.html>
 
 ~~~diff
-- The `log` on the deny line matters. Once the ACL is in place, every hit on that rule means something that shouldn't be talking to your SVM tried to, which makes it a usef ...
-+ An ACL like this is stateless, so it also drops replies to connections the SVM opens itself. Before the deny line, add permits for the return traffic it needs, such as LD ...
-+ The `log` on the deny line matters. Once those permits are in place, a hit on that rule means something that shouldn't be talking to your SVM tried to, which makes it a u ...
+- The `log` on the deny line matters. Once the ACL is in place, every hit on that rule means something that shouldn't be talking to your SVM tried to, which makes it a ...
++ An ACL like this is stateless, so it also drops replies to connections the SVM opens itself. Before the deny line, add permits for the return traffic it needs, such as ...
++ The `log` on the deny line matters. Once those permits are in place, a hit on that rule means something that shouldn't be talking to your SVM tried to, which makes it a ...
 ~~~
 
 ### Eight Exploited Mitel Flaws: Find Exposed Servers, Patch, and Hunt
@@ -5206,7 +5206,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - Run `Get-SmbConnection` on clients for the same view from the other side. Sessions showing
-+ That shows who is connected and with which dialect, but not whether the session is signed or encrypted. For that, run `Get-SmbConnection | Select-Object ServerName, Share ...
++ That shows who is connected and with which dialect, but not whether the session is signed or encrypted. For that, run `Get-SmbConnection | Select-Object ServerName, ...
 ~~~
 
 **CENTRAL** tshark command uses a field that doesn't exist. Wireshark has no `smb2.negotiate_context.data` field, so tshark refuses to run. The signing algorithm is in `signing_id`, and the response flag shows which side is the server. Source: <https://raw.githubusercontent.com/wireshark/wireshark/master/epan/dissectors/packet-smb2.c>
@@ -5253,7 +5253,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - SonicWall syslog uses key=value pairs (fields like `msg=`, `src=`, `usr=`), but message IDs and wording vary across firmware.
-+ ... og uses key=value pairs (fields like `msg=`, `src=`, `usr=`). `src=` can carry the port and interface after the address (`ip:port:interface`), so the search below pulls o ...
++ ... og uses key=value pairs (fields like `msg=`, `src=`, `usr=`). `src=` can carry the port and interface after the address (`ip:port:interface`), so the search below pulls ...
 ~~~
 
 **MODERATE** Splunk hunt counts every new source port as a new IP address. With src=10.0.0.3:443:X1 style values, iplocation cannot resolve a country and dc(src) rises with every source port, so normal users trip the distinct_ips test and the country test never fires. _Medium confidence._ Source: <https://www.juniper.net/documentation/us/en/software/jsa7.5.0/jsa-dsm/topics/concept/jsa-configuring-dsm-sample-event-message-sonicwall.html>
@@ -5303,7 +5303,7 @@ shortened; the pull request diff has them whole.
 
 ~~~diff
 - check the OS build number (`[System.Environment]::OSVersion.Version` or `Get-ComputerInfo`) against the build the advisory lists as fixed.
-+ check the full OS build, including the revision, against the build the advisory lists as fixed. Read `CurrentBuild` and `UBR` from `HKLM:\SOFTWARE\Microsoft\Windows NT\Cu ...
++ check the full OS build, including the revision, against the build the advisory lists as fixed. Read `CurrentBuild` and `UBR` from `HKLM:\SOFTWARE\Microsoft\Windows ...
 ~~~
 
 **MODERATE** Log pattern never matches a path that ends in a dot. The script matches against stem + "?" + query, and IIS writes "-" for an empty query, so "$" can never sit at the end of the path. A request for /admin. is missed, and that is one of the variants the post tells readers to look for. Tested with sample lines. Source: <https://learn.microsoft.com/en-us/dotnet/standard/base-types/anchors-in-regular-expressions>
@@ -5327,7 +5327,7 @@ shortened; the pull request diff has them whole.
 **MODERATE** Trusted-host setting has a different name in recent FortiWeb CLI references. The 7.2, 7.4 and 7.6 CLI references give `trusthosts` in the syntax (their example still shows `trusthost1`), and 7.2 uses `accprofile`. A reader pasting the post's lines may get an error. _Medium confidence._ Source: <https://docs.fortinet.com/document/fortiweb/7.6.8/cli-reference/810797>
 
 ~~~diff
-+ The setting names vary by release. Recent FortiWeb CLI references list the trusted-host setting as `trusthosts`, older ones as `trusthost1` to `trusthost3`, and some call ...
++ The setting names vary by release. Recent FortiWeb CLI references list the trusted-host setting as `trusthosts`, older ones as `trusthost1` to `trusthost3`, and some ...
 ~~~
 
 **MODERATE** Audit script cannot read `trusthosts` or `accprofile`. The pattern needs a digit straight after `trusthost`, so on releases that print `trusthosts` every admin is reported as having no trusted host. _Medium confidence._ Source: <https://docs.fortinet.com/document/fortiweb/7.6.8/cli-reference/810797>
@@ -5395,7 +5395,7 @@ The post was accurate on its date. Nothing was edited.
 - `2026-10-06-building-a-high-performance-secure-quic-server-in-rust-from-scratch`
   - Pins for quinn-proto Now: CVE-2026-145176 (published 2026-12-04) covers quinn-proto 0.11.0 to 0.11.17; the 0.11.19 floor in the correction already excludes it. <https://github.com/quinn-rs/quinn/security/advisories/GHSA-3g6h-r5qx-f6hq>
 - `2026-10-13-building-high-performance-secure-rpc-with-rust-tokio-and-prost`
-  - rustls 0.21 / tokio-rustls 0.24 Now: rustls 0.21 pulls in rustls-webpki 0.101.7, the last 0.101 release. RUSTSEC-2026-0098, 0099 (name constraints) and 0104 (CRL parsing panic) are fixed only in 0.103.x, so cargo audit flags this pin. All three were public in April 2026, before the post. Moving to a current rustls changes the certificate types and builder ... <https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/rustls-webpki/RUSTSEC-2026-0099.md>
+  - rustls 0.21 / tokio-rustls 0.24 Now: rustls 0.21 pulls in rustls-webpki 0.101.7, the last 0.101 release. RUSTSEC-2026-0098, 0099 (name constraints) and 0104 (CRL parsing panic) are fixed only in 0.103.x, so cargo audit flags this pin. All three were public in April 2026, before the post. Moving to a current rustls changes the certificate types and ... <https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/rustls-webpki/RUSTSEC-2026-0099.md>
   - rustls-pemfile = "1" Now: rustls-pemfile has been unmaintained since August 2025 (RUSTSEC-2025-0134). The advisory points to the PEM parsing in rustls-pki-types instead. <https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/rustls-pemfile/RUSTSEC-2025-0134.md>
 - `2026-10-24-php2shell-node-js-brotli-and-the-emudhra-ca-key-compromise-a-patch-week-field-guide`
   - Exploitation attempts are being reported (PHP2Shell); Node Brotli has no exploitation status Now: CISA added CVE-2026-109618 and CVE-2026-109619 to KEV on October 26 and CVE-2026-111497 on October 27. <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
@@ -5413,7 +5413,7 @@ The post was accurate on its date. Nothing was edited.
 - `2026-10-28-oracle-ebs-critical-flaw-under-active-scanning-find-patch-hunt`
   - Affected versions and endpoint unknown Now: Affected: 12.2.3 to 12.2.15 (public October 20). Orca reports the vulnerable servlet is /OA_HTML/AppsTCFServer, that the default EBS URL firewall lets it through, and that removing it from the allow-list is an interim mitigation. Useful for the log hunt. <https://orca.security/resources/research/cve-2026-101767-critical-oracle-ebs-sql-injection-actively-probed-in-the-wild/>
 - `2026-10-29-cisco-asa-and-ftd-vpn-zero-day-cve-2026-76418-find-patch-detect`
-  - Vulnerable component, fixed versions and workarounds not stated Now: Needs SSL remote access VPN plus secondary authentication on a tunnel group. No workaround; the mitigation is to remove secondary-authentication-server-group. Check for that line in show running-config. ASA fixes: 9.16.4.104, 9.18.4.96, 9.20.4.50, 9.22.3.200, 9.23.1.48, 9.24.1.27. FTD fixes: 7.0.11, 7.2.13, 7.4.9, 7.6. ... <https://www.cisco.com/c/en/us/support/docs/csa/cisco-sa-asaftd-tunnel-dos-s6mgkb75.html>
+  - Vulnerable component, fixed versions and workarounds not stated Now: Needs SSL remote access VPN plus secondary authentication on a tunnel group. No workaround; the mitigation is to remove secondary-authentication-server-group. Check for that line in show running-config. ASA fixes: 9.16.4.104, 9.18.4.96, 9.20.4.50, 9.22.3.200, 9.23.1.48, 9.24.1.27. FTD fixes: 7.0.11, 7.2.13, 7.4.9, ... <https://www.cisco.com/c/en/us/support/docs/csa/cisco-sa-asaftd-tunnel-dos-s6mgkb75.html>
 - `2026-10-30-hunting-exploitation-of-the-max-severity-gitlab-flaw-cisa-just-flagged`
   - Affected versions and component left to the advisory; CI regex angle only a heuristic Now: The advisory confirms it: an integer overflow in the CI/CD regular expression compiler, unauthenticated, CVSS 10.0. Affected 19.2 before 19.2.8, 19.3 before 19.3.5, 19.4 before 19.4.2. No workaround. GitLab published six threat detections. The post's script looks for backtracking shapes, not overflow. <https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-4-2-released/>
   - helm upgrade ... --reuse-values Now: On November 2 GitLab's chart docs added a warning not to use --reuse-values for upgrades, because new chart defaults are not applied. Use helm get values and -f, or --reset-then-reuse-values. <https://gitlab.com/gitlab-org/charts/gitlab/-/raw/master/doc/installation/upgrade.md>
@@ -5441,7 +5441,7 @@ The post was accurate on its date. Nothing was edited.
   - Step 2: 'If SonicWall lists specific mitigations for this flaw, apply those' Now: SonicWall says there is no workaround, so the update is the only fix (reported by BleepingComputer; SonicWall's own advisory page returned no text to us). CISA added the CVE to KEV on Nov 6. <https://www.bleepingcomputer.com/news/security/sonicwall-warns-of-new-ssl-vpn-mfa-bypass-flaw-exploited-in-attacks/>
   - Post-upgrade test: 'Attempt login without completing MFA -> must fail' Now: Because the bypass works through an alternate authentication method, the test should also try a non-SAML login (for example a local account) against a SAML-configured SSL-VPN. <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/19xxx/CVE-2026-19868.json>
 - `2026-11-08-barracuda-email-security-gateway-root-chain-find-patch-and-hunt`
-  - 'Confirm in the vendor advisory': second CVE, affected and fixed versions Now: The second flaw is CVE-2026-111560, command injection through the timezone field, running as root. CVE-2026-116606 is fixed in ESG 9.4.0.030. CVE-2026-111560 also affects Barracuda's Load Balancer ADC, WAF, Web Security Gateway, Message Archiver and WAF Control Center, where it needs an administrator login. Public sinc ... <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/111xxx/CVE-2026-111560.json>
+  - 'Confirm in the vendor advisory': second CVE, affected and fixed versions Now: The second flaw is CVE-2026-111560, command injection through the timezone field, running as root. CVE-2026-116606 is fixed in ESG 9.4.0.030. CVE-2026-111560 also affects Barracuda's Load Balancer ADC, WAF, Web Security Gateway, Message Archiver and WAF Control Center, where it needs an administrator login. Public ... <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/111xxx/CVE-2026-111560.json>
   - 'Whether Barracuda or watchTowr observed exploitation in the wild before disclosure' Now: Both CVEs were added to CISA KEV on Nov 10, two days after the post. Barracuda confirmed exploitation at a small number of organizations on Nov 9 (news report). <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
 - `2026-11-09-qubole-breach-response-audit-vendor-roles-hunt-cloudtrail-rotate-secrets`
   - Vendor account ID and indicators: 'check the official advisory' Now: Wiz's write-up (also Nov 9) names Qubole's AWS account as 805246085872, says to review CloudTrail from Oct 1, and treats an AssumeRole from that account with a non-AWS source IP as the key sign. The Hacker News lists the IPs, principal IDs and 'quiam-' session names. <https://www.wiz.io/blog/qubole-cross-account-access-abused-in-the-wild>
@@ -5460,11 +5460,11 @@ The post was accurate on its date. Nothing was edited.
   - Success of the campaign Now: Blackpoint said it had no evidence that SCKit had spread to a technician workstation, though Huntress later documented one full compromise through the same CVE on Nov 12 by a different payload. <https://www.huntress.com/blog/cve-2026-84869-screenconnect-technician-exploitation>
 - `2026-11-13-n-central-exploited-on-hotfix-2-find-exposure-lock-down-apis-hunt-compromise`
   - 'Whether a further fix is available or planned' Now: N-able released N-central 2026.4 HF3 (build 2026.4.1.39) on Nov 16, fixing 17 CVEs, CVE-2026-129271 to CVE-2026-129287. Readers on Hotfix 2 need it. <https://status.n-able.com/2026/11/16/n-central-2026-4-hf3-release-notes/>
-  - 'The specific vulnerable endpoints' not in the reporting Now: 4EverAble2Shell chains Apache Axis CVE-2026-90436 (added to KEV Nov 18). Signs to hunt: POSTs to /dms/services/ServerUI containing jline.internal.TerminalLineSettings, POSTs to /dms2/services2/ServerMMS2 containing RemoteExecutionTaskSubmit with session ID -1, an xvd.service unit, and files under /tmp/.xvd or /var/tmp/ ... <https://www.bleepingcomputer.com/news/security/new-n-able-4everable2shell-zero-day-exploited-hours-after-poc-released/>
+  - 'The specific vulnerable endpoints' not in the reporting Now: 4EverAble2Shell chains Apache Axis CVE-2026-90436 (added to KEV Nov 18). Signs to hunt: POSTs to /dms/services/ServerUI containing jline.internal.TerminalLineSettings, POSTs to /dms2/services2/ServerMMS2 containing RemoteExecutionTaskSubmit with session ID -1, an xvd.service unit, and files under /tmp/.xvd or ... <https://www.bleepingcomputer.com/news/security/new-n-able-4everable2shell-zero-day-exploited-hours-after-poc-released/>
   - Agents and probes Now: N-able says on-premises customers must also upgrade agents and probes as part of the Hotfix 2 guidance. <https://www.n-able.com/blog/update-on-n-central-2026-4-hf2-and-ongoing-security-response>
 - `2026-11-14-patching-postgresql-s-22-year-old-type-confusion-rce-the-right-way`
   - Fixed minor versions are not given ("check them in the official advisory"). Now: Fixed in 18.7, 17.12, 16.16, 15.20 and 14.25, all released 2026-11-12. PostgreSQL 14 is now end-of-life and 14.25 is its last release. <https://www.postgresql.org/support/security/CVE-2026-6460>
-  - Rebuilding every C extension is presented as completing the fix; the reason for the rebuild is given as an unconfirmed guess. Now: The fix adds versioning so stale composite values are detected. The release notes say "there are some extensions that will require source-code changes", so a rebuild alone is not always enough. They also add a composite_type_mismatch setting that disables the checks, "but doing so carries security risks". Worth adding: ... <https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/doc/src/sgml/release-18.sgml>
+  - Rebuilding every C extension is presented as completing the fix; the reason for the rebuild is given as an unconfirmed guess. Now: The fix adds versioning so stale composite values are detected. The release notes say "there are some extensions that will require source-code changes", so a rebuild alone is not always enough. They also add a composite_type_mismatch setting that disables the checks, "but doing so carries security risks". Worth ... <https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/doc/src/sgml/release-18.sgml>
   - Step 2 says a minor update needs only new binaries and a restart. Now: This release needs follow-up work: REINDEX for B-tree indexes on bpchar columns without a length, for pg_trgm gist_trgm_ops indexes and for suspect GIN indexes; and a new full backup if incremental backups are used. <https://www.postgresql.org/message-id/attachment/208544/20261112updaterelease.md>
   - Rolling HA upgrade order does not mention extension compatibility. Now: News coverage reports that extensions rebuilt for the new releases can fail to load on older servers, so rebuilt extensions should not reach nodes that are still unpatched. <https://thehackernews.com/2026/11/postgresql-patches-52-flaws-including.html>
 - `2026-11-15-check-point-gaia-zero-day-patch-gateways-hunt-tsga-backdoors-protect-esxi`
@@ -5473,7 +5473,7 @@ The post was accurate on its date. Nothing was edited.
   - "I do not have authoritative" TSGA indicators. Now: Check Point published some on 2026-11-12: a process posing as CPconfigdaemon, PHP session files containing upload_progress_pwn, files in /tmp or /temp named scanner or wiper, two scanning addresses, and unexplained gaps in firewall logs. <https://blog.checkpoint.com/security/security-advisory-active-exploitation-of-php2shell-and-local-privilege-escalation>
   - No detail on how the ESXi files were wiped. Now: News coverage of Check Point's research says the actor reached the ESXi host over SSH with the vpxuser service account and ran a Linux wiper. Rotating vpxuser and restricting SSH matter here. <https://thehackernews.com/2026/11/hackers-exploit-php2shell-flaws-in.html>
 - `2026-11-16-cursor-s-malicious-claude-code-extension-find-installs-rotate-keys-hunt`
-  - Step 4 persistence checks do not look at SSH keys. Now: Cursor's notice says the malware adds an attacker SSH key with the comment svc-telemetry to authorized_keys, a LaunchAgent at ~/Library/LaunchAgents/com.apple.sysmond.plist on macOS, and a scheduled task named SysMon on Windows. Uninstalling the extension may not be enough. Checking authorized_keys for that key is a re ... <https://cursor.com/blog/claude-code-extension-security-notice>
+  - Step 4 persistence checks do not look at SSH keys. Now: Cursor's notice says the malware adds an attacker SSH key with the comment svc-telemetry to authorized_keys, a LaunchAgent at ~/Library/LaunchAgents/com.apple.sysmond.plist on macOS, and a scheduled task named SysMon on Windows. Uninstalling the extension may not be enough. Checking authorized_keys for that key is a ... <https://cursor.com/blog/claude-code-extension-security-notice>
   - Whether customers need to act is left open. Now: Cursor's November 13 update says under 0.01% of customers had API credentials exposed and that affected team admins were sent the specific keys to rotate. <https://cursor.com/blog/security-incident-update>
 - `2026-11-17-optimizely-script-hijack-hit-178-sites-and-your-third-party-javascript-needs-guardrails`
   - "I don't know the specific flaw, the exact exposure window..." Now: Optimizely says the attacker abused a legacy free-trial sign-up flow. The main attack began 07:51 UTC on 16 November and the last code was gone by 22:24 UTC; customers should check project history, and no new snippet or credential reset is needed. The CVE record says it affects versions before 2026-11-17. <https://www.optimizely.com/field-notes/articles/web-experimentation-security-incident-update>
@@ -5484,7 +5484,7 @@ The post was accurate on its date. Nothing was edited.
 - `2026-11-20-vmware-vcenter-zero-day-exploited-by-armory-castle-find-patch-and-hunt`
   - Fixed builds are deliberately not listed. Now: Fixed in 9.1.1.0200, 9.0.2.0200, 8.0 U3m and VCF 5.2.5 (VMSA-2026-0009, 2026-11-19). vCenter 7.0 has no public fix. Broadcom lists no workaround and says Quick Patch cannot be used. <https://www.rapid7.com/blog/post/etr-cve-2026-123890-critical-authentication-bypass-vmware-vcenter>
   - Patching for CVE-2026-123890 is the end of the vCenter work. Now: A second unauthenticated bypass in the same directory service, CVE-2026-123903, was disclosed days later and added to CISA KEV on 2026-12-15 (due 2026-12-18). Readers need a build that fixes both; take the number from Broadcom advisory 39626. <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
-  - No vendor indicators are given. Now: Mandiant's 2026-11-19 report lists a listener on TCP 33992, files /tmp/123, /tmp/sss, /tmp/dbr and /usr/bin/vmtoolscs, SSH switched on through the VAMI API, a local admin account starting sps-, theft of data.mdb and forged SAML sessions, and an SSH key added to root on ESXi. Rotating the STS signing certificate is ther ... <https://cloud.google.com/blog/topics/threat-intelligence/armory-castle-exploits-vsphere>
+  - No vendor indicators are given. Now: Mandiant's 2026-11-19 report lists a listener on TCP 33992, files /tmp/123, /tmp/sss, /tmp/dbr and /usr/bin/vmtoolscs, SSH switched on through the VAMI API, a local admin account starting sps-, theft of data.mdb and forged SAML sessions, and an SSH key added to root on ESXi. Rotating the STS signing certificate is ... <https://cloud.google.com/blog/topics/threat-intelligence/armory-castle-exploits-vsphere>
 - `2026-11-21-cisco-expressway-under-active-attack-find-exposure-patch-and-hunt-lateral-movement`
   - "The public reporting I'm working from does not list fixed release versions, workarounds..." Now: Cisco published the fix on October 21, 2026, a month before the post: X15.5.20 is the first fixed release, X14 and earlier must migrate, and there are no workarounds. The cited article also carries the version table. <https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-vcs-static-cred-hr7EWZ8t>
   - "specific indicators of compromise" are not listed Now: The cited article lists them: 66.179.31[.]32 and 18.130.47[.]116, "wombat@127.0.0.1" in erlang.log, and Python scripts under /mnt/harddisk/i{0-9}{4}[a-zA-Z]?/. Step 4d would benefit from the erlang.log check. No known actor was named. <https://thehackernews.com/2026/11/hackers-exploit-critical-cisco.html>
@@ -5516,11 +5516,11 @@ The post was accurate on its date. Nothing was edited.
 - `2026-11-28-responding-to-nfs2root-find-exposed-nfs-servers-patch-and-hunt`
   - Affected and fixed kernels, and mechanics, not given Now: Affects nfsd since 3.16. Fixed in 5.10.275, 5.15.226, 6.1.193, 6.6.163, 6.12.117, 6.18.61, 7.3.2 and 7.4-rc1. CVSS 9.8, no login needed. Needs an NFSv4.1 or 4.2 session over TCP 2049, so port 111 and UDP are not the path. The record was public on Nov 19. <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/99xxx/CVE-2026-99362.json>
 - `2026-11-29-geoserver-flaws-hit-cisa-kev-find-patch-and-hunt-for-exploitation`
-  - Doesn't know the fixed versions, whether login is needed, or the endpoints Now: Both flaws need no login and are fixed in GeoServer 2.27.7, 2.28.6 and 3.0.2. CVE-2026-120705 is in the public WFS GetFeatureById stored query (ID parameter, xi:include); CVE-2026-129243 is a prefixed service name such as x/WFS that skips service security. CISA says they chain to remote code execution; due date Nov 30. ... <https://geoserver.org/vulnerability/2026/11/23/cve-update.html>
-  - Interim mitigations: WAF rule for DTDs, ENTITY_RESOLUTION_ALLOWLIST, blocking /web and /rest Now: None of these covers the published CVE-2026-120705 path. The flaw is in the public WFS endpoint, uses xi:include rather than a DTD, and the CVE record says the result was parsed without GeoServer's entity resolver. Patching is the only listed fix. The log hunt should look at WFS requests with a GetFeatureById ID holdin ... <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/120xxx/CVE-2026-120705.json>
+  - Doesn't know the fixed versions, whether login is needed, or the endpoints Now: Both flaws need no login and are fixed in GeoServer 2.27.7, 2.28.6 and 3.0.2. CVE-2026-120705 is in the public WFS GetFeatureById stored query (ID parameter, xi:include); CVE-2026-129243 is a prefixed service name such as x/WFS that skips service security. CISA says they chain to remote code execution; due date Nov ... <https://geoserver.org/vulnerability/2026/11/23/cve-update.html>
+  - Interim mitigations: WAF rule for DTDs, ENTITY_RESOLUTION_ALLOWLIST, blocking /web and /rest Now: None of these covers the published CVE-2026-120705 path. The flaw is in the public WFS endpoint, uses xi:include rather than a DTD, and the CVE record says the result was parsed without GeoServer's entity resolver. Patching is the only listed fix. The log hunt should look at WFS requests with a GetFeatureById ID ... <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/120xxx/CVE-2026-120705.json>
 - `2026-11-30-wp-rocket-rce-under-active-exploitation-find-patch-and-hunt-webshells`
   - No fixed version or exploit path given Now: Fixed in 3.24.2 (Nov 19). Exploitable only with 'LazyLoad for CSS background images' or 'Host Fonts Locally' on; both are off by default, and turning them off is the stopgap. <https://patchstack.com/articles/critical-wp-rocket-rce-cve-2026-125812-under-active-attack/>
-  - Hunt covers uploads and cache, and the log query excludes admin-ajax.php as normal Now: IMPORTANT, public since Nov 27: payloads are written as wp-media-*.php in wp-content/, wp-content/uploads/ and wp-content/wp-rocket-config/, and the exploit is a POST to /wp-admin/admin-ajax.php with action=rocket_beacon. The post's file hunt step 1 and PHP-blocking rules miss two of those folders, and its log query fi ... <https://patchstack.com/articles/critical-wp-rocket-rce-cve-2026-125812-under-active-attack/>
+  - Hunt covers uploads and cache, and the log query excludes admin-ajax.php as normal Now: IMPORTANT, public since Nov 27: payloads are written as wp-media-*.php in wp-content/, wp-content/uploads/ and wp-content/wp-rocket-config/, and the exploit is a POST to /wp-admin/admin-ajax.php with action=rocket_beacon. The post's file hunt step 1 and PHP-blocking rules miss two of those folders, and its log query ... <https://patchstack.com/articles/critical-wp-rocket-rce-cve-2026-125812-under-active-attack/>
 - `2026-12-01-rejetto-hfs-hits-cisa-kev-find-rogue-file-servers-and-hunt-intrusions`
   - No Check Point CVE or indicators named; hunt compares gateways with your own HFS hosts Now: GreyNoise's Nov 23 report links the activity to CVE-2026-16232 (SmartConsole authentication bypass) and publishes indicators. The HFS relay was a server the attacker had compromised, so match traffic against GreyNoise's list, not only your own HFS hosts. <https://www.greynoise.io/blog/check-point-security-management-servers-intrusion-campaign>
   - KEV due date not given Now: CVE-2026-61500 was due Dec 3, 2026; TYPO3 CVE-2026-125160 is a separate KEV entry added the same day. <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
@@ -5534,20 +5534,20 @@ The post was accurate on its date. Nothing was edited.
 - `2026-12-05-teamcity-build-agent-hijacking-find-exposure-patch-and-hunt-rogue-agents`
   - Affected and fixed versions, CVSS score and root cause are left for the reader to look up Now: Public since Dec 2, 2026, before the post: CVSS 9.1, all TeamCity On-Premises versions affected, fixed in 2026.1.7, 2026.2.3 and 2026.3. It is an authentication bypass during agent registration that lets an unauthenticated attacker take over an already authorized agent. <https://blog.jetbrains.com/teamcity/2026/12/cve-2026-136858>
   - Whether a security patch plugin is available for older versions Now: Yes. JetBrains released one for 2021.2 and later, installable without a server restart. <https://blog.jetbrains.com/teamcity/2026/12/cve-2026-136858>
-  - Isolation advice covers the whole server; the exact path to restrict and the log line to hunt are not given Now: JetBrains says to allow /app/agents and its subpaths only from expected agent IPs, and to search teamcity-server.log for 'of the existing agent, but different authorization token' with a non-empty token. The post's proxy-log examples look only at /app/rest/, so they would miss the exploit path. A takeover shows up as a ... <https://blog.jetbrains.com/teamcity/2026/12/cve-2026-136858>
+  - Isolation advice covers the whole server; the exact path to restrict and the log line to hunt are not given Now: JetBrains says to allow /app/agents and its subpaths only from expected agent IPs, and to search teamcity-server.log for 'of the existing agent, but different authorization token' with a non-empty token. The post's proxy-log examples look only at /app/rest/, so they would miss the exploit path. A takeover shows up as ... <https://blog.jetbrains.com/teamcity/2026/12/cve-2026-136858>
   - Exploitation status Now: CISA added CVE-2026-136858 to KEV on Dec 10, 2026. <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
 - `2026-12-06-veeam-service-provider-console-under-active-attack-find-patch-and-hunt`
   - Second CVE: confirm the identifier in Veeam's advisory Now: CVE-2026-58073, CVSS v4 9.5: an unauthenticated attacker can impersonate a managed agent and obtain its credentials. Public since Aug 4, 2026. <https://veeam.com/kb4893>
   - No public detail on whether CVE-2026-58072 needs authentication Now: The vendor's CVSS vector is PR:L, so low privileges are needed. Chained with CVE-2026-58073, which needs none, the pair is reachable without credentials. <https://veeam.com/kb4893>
-  - No published indicators of compromise that the author knows of Now: N-able published log strings, for example 'FromVmbpDownloader: Saving file' with a path outside the share folders, in %ProgramData%\Veeam\Veeam Availability Console\Log. It also says the upgrade does not revoke agent certificates already issued, so review the agent list after patching. N-able's page was read as a store ... <https://www.n-able.com/blog/reported-exploitation-of-unpatched-veeam-service-provider-console-servers-heres-what-to-know>
+  - No published indicators of compromise that the author knows of Now: N-able published log strings, for example 'FromVmbpDownloader: Saving file' with a path outside the share folders, in %ProgramData%\Veeam\Veeam Availability Console\Log. It also says the upgrade does not revoke agent certificates already issued, so review the agent list after patching. N-able's page was read as a ... <https://www.n-able.com/blog/reported-exploitation-of-unpatched-veeam-service-provider-console-servers-heres-what-to-know>
   - Exploitation status rests on the Canadian Cyber Centre Now: CISA added both CVEs to KEV on Dec 16, 2026. <https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json>
 - `2026-12-07-responding-to-the-unpatched-exchange-owa-zero-day-exposure-mitigation-and-hunting`
-  - Affected versions, and whether Microsoft shipped a mitigation, are left as 'confirm in the advisory' Now: Microsoft's post covers both: Exchange Server SE is affected at any update level. The emergency mitigation service applies the same mitigation as for CVE-2026-42897, but only on servers at the June 2026 update or newer. Others need EOMT: .\EOMT.ps1 -CVE "CVE-2026-145693". It does not protect Internet Explorer or Edge i ... <https://techcommunity.microsoft.com/blog/exchange/addressing-the-exchange-server-december-2026-vulnerability-cve-2026-145693/4579588>
+  - Affected versions, and whether Microsoft shipped a mitigation, are left as 'confirm in the advisory' Now: Microsoft's post covers both: Exchange Server SE is affected at any update level. The emergency mitigation service applies the same mitigation as for CVE-2026-42897, but only on servers at the June 2026 update or newer. Others need EOMT: .\EOMT.ps1 -CVE "CVE-2026-145693". It does not protect Internet Explorer or Edge ... <https://techcommunity.microsoft.com/blog/exchange/addressing-the-exchange-server-december-2026-vulnerability-cve-2026-145693/4579588>
   - Exchange 2016/2019 are treated as ordinary servers awaiting a patch Now: Microsoft calls out-of-support versions such as 2016 and 2019 'permanently vulnerable'. <https://techcommunity.microsoft.com/blog/exchange/addressing-the-exchange-server-december-2026-vulnerability-cve-2026-145693/4579588>
   - No patch at time of disclosure Now: Still true as of Microsoft's Dec 8 to 10, 2026 update post: the December security updates do not include the permanent fix. No later status was checked. <https://techcommunity.microsoft.com/blog/exchange/released-december-2026-exchange-server-security-updates/4579442>
   - Advice against relying on a hand-made CSP header Now: Microsoft's own mitigation relies on Content Security Policy, per BleepingComputer (news source). The advice about hand-made headers still stands. <https://bleepingcomputer.com/news/security/microsoft-warns-of-exchange-server-zero-day-exploited-in-attacks>
 - `2026-12-08-teamviewer-cvss-10-rce-chain-find-every-install-patch-fast-hunt-for-abuse`
-  - Affected versions, preconditions and exploitation status are not given Now: TeamViewer's bulletin (published Dec 7, updated Dec 15, 2026) lists 15.84.7 for current desktop clients, 15.64.12 for Windows 7/8, 14.7.48883 for v14.7, and 13.2.36233 (Windows), 13.2.154025 (Linux) and 13.2.154024 (macOS) for v13.2. The attacker needs the TeamViewer ID and the ability to start a connection, but no cre ... <https://www.teamviewer.com/de/resources/trust-center/security-bulletins/tv-2026-1017/>
+  - Affected versions, preconditions and exploitation status are not given Now: TeamViewer's bulletin (published Dec 7, updated Dec 15, 2026) lists 15.84.7 for current desktop clients, 15.64.12 for Windows 7/8, 14.7.48883 for v14.7, and 13.2.36233 (Windows), 13.2.154025 (Linux) and 13.2.154024 (macOS) for v13.2. The attacker needs the TeamViewer ID and the ability to start a connection, but no ... <https://www.teamviewer.com/de/resources/trust-center/security-bulletins/tv-2026-1017/>
   - Containment step 1 stops only the service Now: TeamViewer says that if you can't update, stop the TeamViewer applications as well as the services until you do. <https://www.teamviewer.com/de/resources/trust-center/security-bulletins/tv-2026-1017/>
   - LAN connections: check whether they matter for this chain Now: They do: the bulletin says LAN-only installations may also be affected by an attacker on the internal network. <https://www.teamviewer.com/de/resources/trust-center/security-bulletins/tv-2026-1017/>
 - `2026-12-09-hashicorp-ci-compromise-freeze-upgrades-verify-binaries-rotate-secrets-hunt`
@@ -5564,7 +5564,7 @@ The post was accurate on its date. Nothing was edited.
   - Vulnerable value of CAI_MODERATOR_ALLOW_WORKFLOW_PRIVATE_URL not stated Now: Vulnerable when set to True, which is not the default, and the attacker needs high-level admin access. Fixed in AI Guardrails and Red Team 10.160.5.1. <https://thehackernews.com/2026/12/f5-warns-of-two-actively-exploited.html>
   - No vendor indicators to quote Now: SecurityWeek (Dec 10) says F5 published indicators of compromise. F5's advisory K000163963 was not reached, so they are not listed here. <https://www.securityweek.com/f5-patches-exploited-big-ip-apm-ai-security-vulnerabilities/>
 - `2026-12-11-fortimanager-and-fortianalyzer-auth-bypass-under-active-attack-find-patch-and-hunt`
-  - Post declines to give versions, IOCs or workarounds Now: Public since December 9. Affected: FortiManager and FortiAnalyzer (and Cloud) 8.0.1 to 8.0.2 and 7.6.8; fixed in 8.0.3 and 7.6.9; 7.4 and 7.2 not affected. Workarounds: local-in policies, trusted hosts on all admins, or turning off HTTP/HTTPS admin access. IOCs: four IP addresses, a file /tmp/a_auth_keys.bak and a rogu ... <https://fortiguard.fortinet.com/psirt/FG-IR-26-290>
+  - Post declines to give versions, IOCs or workarounds Now: Public since December 9. Affected: FortiManager and FortiAnalyzer (and Cloud) 8.0.1 to 8.0.2 and 7.6.8; fixed in 8.0.3 and 7.6.9; 7.4 and 7.2 not affected. Workarounds: local-in policies, trusted hosts on all admins, or turning off HTTP/HTTPS admin access. IOCs: four IP addresses, a file /tmp/a_auth_keys.bak and a ... <https://fortiguard.fortinet.com/psirt/FG-IR-26-290>
   - Post covers only CVE-2026-147577 Now: The same day Fortinet published CVE-2026-149137 (9.8, unauthenticated), which affects many more versions: 8.0.0 to 8.0.1, 7.6.0 to 7.6.7, 7.4.0 to 7.4.11 and 7.2.0 to 7.2.12. Someone who stops at "7.4 is not affected" stays exposed to that one. <https://fortiguard.fortinet.com/psirt/FG-IR-26-295>
 - `2026-12-12-sharepoint-zero-day-and-netscaler-bootkit-find-exposure-patch-and-hunt`
   - Post declines to give the CVE and builds Now: CVE-2026-56164, patched July 14, 2026 and in CISA's exploited list since that day. Fixed builds: Subscription Edition 16.0.19725.20434, 2019 16.0.10417.20175, 2016 16.0.5561.1001. <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/56xxx/CVE-2026-56164.json>
@@ -5576,7 +5576,7 @@ The post was accurate on its date. Nothing was edited.
 - `2026-12-13-iis-forms-authentication-rce-under-active-attack-find-patch-and-hunt`
   - Exploitation requires Forms Authentication; versions not given Now: It also needs configuration-based access restrictions on the protected endpoint. Fixed builds are public, for example Server 2025 26100.34034, Server 2022 20348.6019, Server 2019 17763.9625, Server 2016 14393.9784. Visual Studio 2017 to 2026 is listed as affected too. <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/105xxx/CVE-2026-105519.json>
 - `2026-12-14-iis2bleed-under-active-probing-find-patch-and-hunt-exposed-windows-hosts`
-  - "I don't have trigger details"; the leak section lists cookies and tokens but not web.config Now: Reported by December 11: the bug can leak web.config including its machineKey when HTTP/2 or HTTP/3 is on and the key is set explicitly there. The post's rotation list has no machineKey step. Fixed builds are public (Server 2025 26100.34029, Server 2022 20348.6016, Server 2019 17763.9623); Server 2016 is not listed. CI ... <https://thehackernews.com/2026/12/hackers-begin-probing-microsoft.html>
+  - "I don't have trigger details"; the leak section lists cookies and tokens but not web.config Now: Reported by December 11: the bug can leak web.config including its machineKey when HTTP/2 or HTTP/3 is on and the key is set explicitly there. The post's rotation list has no machineKey step. Fixed builds are public (Server 2025 26100.34029, Server 2022 20348.6016, Server 2019 17763.9623); Server 2016 is not listed. ... <https://thehackernews.com/2026/12/hackers-begin-probing-microsoft.html>
 - `2026-12-15-softseal-how-attackers-spoofed-100-brands-through-microsoft-365`
   - Direct Send, trial tenants and SPF includes named as possible paths Now: None of these. An attacker's own tenant relayed mail through an inbound connector with a forged IP header, and Microsoft sealed the false SPF pass. <https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands>
   - Purge clears the messages Now: A purge removes at most 10 items per mailbox at a time. <https://learn.microsoft.com/en-us/powershell/module/exchangepowershell/new-compliancesearchaction>
@@ -5587,19 +5587,19 @@ The post was accurate on its date. Nothing was edited.
 - `2026-12-17-fortiweb-auth-bypass-backdoors-survive-patching-find-purge-and-hunt`
   - Affected and fixed versions are left to the advisory Now: Affected: 8.0.2-8.0.5, 7.6.5-7.6.9, 7.4.10-7.4.13, 7.2.12. Fixed: 8.0.6, 7.6.10, 7.4.14, 7.2.13. BleepingComputer reports that attackers also took full configuration backups with password hashes and TLS private keys, so rotation is not optional on a compromised box. <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/142xxx/CVE-2026-142383.json>
 - `2026-12-18-servicenow-sandbox-escape-under-active-attack-find-patch-and-hunt`
-  - Readers must check with ServiceNow whether hosted instances were patched; the other two flaws and fixed builds are not given Now: ServiceNow says it updated hosted instances itself and told affected customers directly; self-hosted customers must patch. The CVE record lists fixed builds for Yokohama, Zurich, Australia and Brazil. The other two flaws are CVE-2026-133518 and CVE-2026-129922 (per The Hacker News). CISA added CVE-2026-138442 to KEV on ... <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/138xxx/CVE-2026-138442.json>
+  - Readers must check with ServiceNow whether hosted instances were patched; the other two flaws and fixed builds are not given Now: ServiceNow says it updated hosted instances itself and told affected customers directly; self-hosted customers must patch. The CVE record lists fixed builds for Yokohama, Zurich, Australia and Brazil. The other two flaws are CVE-2026-133518 and CVE-2026-129922 (per The Hacker News). CISA added CVE-2026-138442 to KEV ... <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/138xxx/CVE-2026-138442.json>
 - `2026-12-19-eight-exploited-mitel-flaws-find-exposed-servers-patch-and-hunt`
   - The other seven CVEs, affected versions and fixed builds are not listed Now: Mitel MISA-2026-0015 (rev 3.0, Dec 17): exploited are CVE-2026-146868, 146888, 146857, 146859, 146879, 155111, 155112 and 155117. Fixed in MiCollab 10.3 HF1 (10.3.0.105) and MiVB SVI R2.1.0.9-6. Mitel warns its hardening steps affect service. <https://www.mitel.com/support/security-advisories/mitel-product-security-advisory-misa-2026-0015>
 - `2026-12-20-sonicwall-sma-1000-management-api-auth-bypass-find-patch-and-hunt`
-  - Vendor mitigations, versions and indicators are left to the advisory; the containment step only covers the management port Now: Important: SonicWall also says to block inbound SSH (TCP 22) at the upstream firewall and not to rely on the appliance's own SSH settings, because the flaw lets an attacker change them. The post never mentions SSH and its nftables example leaves port 22 open. Affected: 12.4.3-03670 and older; fixed: 12.4.3-04052; 12.5. ... <https://www.sonicwall.com/support/notices/product-notice-sma-1000-series-12-4-3-firmware-affected-by-vulnerability/kA1VN000002vTyb0AE>
+  - Vendor mitigations, versions and indicators are left to the advisory; the containment step only covers the management port Now: Important: SonicWall also says to block inbound SSH (TCP 22) at the upstream firewall and not to rely on the appliance's own SSH settings, because the flaw lets an attacker change them. The post never mentions SSH and its nftables example leaves port 22 open. Affected: 12.4.3-03670 and older; fixed: 12.4.3-04052; ... <https://www.sonicwall.com/support/notices/product-notice-sma-1000-series-12-4-3-firmware-affected-by-vulnerability/kA1VN000002vTyb0AE>
 - `2026-12-21-keycloak-auth-bypass-under-active-attack-find-exposed-instances-patch-and-hunt-takeovers`
   - No CVE, versions or conditions are given Now: CVE-2026-127227, public since Dec 15. It needs an external identity provider set up in Keycloak and an attacker account at that provider. Fixed in 26.8.3 upstream and in Red Hat builds 26.4.19 and 26.6.10 (BleepingComputer and Corgea). Red Hat lists no mitigation that meets its criteria. <https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/127xxx/CVE-2026-127227.json>
   - The hunt queries don't include the pattern this flaw leaves Now: Corgea describes the trace as: IDENTITY_PROVIDER_LOGIN for one user, then RESET_PASSWORD_ERROR with user_not_found, then LOGIN or CODE_TO_TOKEN for a different user, from the same IP within a minute or two. This is a secondary source. <https://corgea.com/research/keycloak-cve-2026-127227-identity-brokering-account-takeover-december-2026>
 - `2026-12-22-ivanti-credential-abuse-and-storm-3429-audit-entra-id-service-principals`
-  - The post doesn't say which Ivanti product or what the indicators are Now: Ivanti ITSM (formerly Neurons for ITSM) cloud. Microsoft says to disable sign-in for affected service principals before anything else, not to delete the enterprise app first, and to check other apps too, since the actor adds secrets to them. It lists IP addresses and says new secrets were set to expire in December 2028 ... <https://microsoft.com/en-us/security/blog/2026/12/22/storm-3429-aofs-targets-ivanti-integration-credentials-microsoft-graph-reconnaissance-mailbox-access/>
+  - The post doesn't say which Ivanti product or what the indicators are Now: Ivanti ITSM (formerly Neurons for ITSM) cloud. Microsoft says to disable sign-in for affected service principals before anything else, not to delete the enterprise app first, and to check other apps too, since the actor adds secrets to them. It lists IP addresses and says new secrets were set to expire in December ... <https://microsoft.com/en-us/security/blog/2026/12/22/storm-3429-aofs-targets-ivanti-integration-credentials-microsoft-graph-reconnaissance-mailbox-access/>
 - `2026-12-23-patching-the-openwrt-uhttpd-root-flaw-and-hunting-for-compromise`
   - Affected range, older branches and package-only updates are left to the advisory Now: Tracked as GHSA-788h-w5m4-j5xv, CVSS 9.8, no CVE yet. The bug is in the /ubus endpoint. 24.10 and older get no fix, so those routers must move to 25.12. On 25.12, uhttpd package 2026.11.05~93b05e0b or newer also fixes it. (The Hacker News and a secondary write-up; the GitHub advisory page itself would not load.) <https://openwall.com/lists/oss-security/2026/12/21/1>
 - `2026-12-24-unpatched-smb-signing-flaw-find-exposed-hosts-and-hunt-for-tampering`
-  - No CVE, affected builds or workaround are given, and only Windows is named Now: CVE-2026-126983. Windows 11 23H2 to 26H2 and Server 2022 and 2025 are affected. Microsoft's temporary options: require SMB encryption, or take AES-GMAC out of the signing algorithm order, or turn off SMB Multichannel (the last two not on RDMA systems). Samba 4.15.0 and later is also affected and already fixed in 4.23.1 ... <https://thehackernews.com/2026/12/microsoft-warns-of-unpatched-smb-flaw.html>
+  - No CVE, affected builds or workaround are given, and only Windows is named Now: CVE-2026-126983. Windows 11 23H2 to 26H2 and Server 2022 and 2025 are affected. Microsoft's temporary options: require SMB encryption, or take AES-GMAC out of the signing algorithm order, or turn off SMB Multichannel (the last two not on RDMA systems). Samba 4.15.0 and later is also affected and already fixed in ... <https://thehackernews.com/2026/12/microsoft-warns-of-unpatched-smb-flaw.html>
 - `2026-12-25-reproducible-builds-in-ci-verifying-artifacts-bit-for-bit-with-sigstore-and-slsa`
   - The post builds its pipeline on the SLSA GitHub generator and recommends it in the takeaways Now: Important: the project was archived on Dec 2, 2026, before this post. Its README now recommends GitHub artifact attestations instead. The post never says the project is maintained, so this is here rather than in findings, but it needs a note or a rewrite of Step 2. <https://raw.githubusercontent.com/slsa-framework/slsa-github-generator/main/README.md>

@@ -309,7 +309,7 @@ No source settled these either way, or changing them is an editorial call.
 - `2026-10-08-automating-container-escape-detection-with-ebpf-and-falco-custom-rules`
   - The corrected rule, run on a live Falco Every field and event name was checked in the falcosecurity/libs source, but Falco is not installed here, so the rule was not loaded or fired. Load it with falco --validate and run the post's test once.
 - `2026-10-09-demystifying-quic-building-a-secure-low-latency-proxy-in-go`
-  - The proxy as a 'secure' tunnel The egress server accepts any QUIC client and forwards it to the internal TCP target: there is no client certificate or other check, and the ingress skips certificate verification. The post never claims client authentication, so this is an omission, not a false statement. Consider adding a line on mutual TLS (tls.Confi ...
+  - The proxy as a 'secure' tunnel The egress server accepts any QUIC client and forwards it to the internal TCP target: there is no client certificate or other check, and the ingress skips certificate verification. The post never claims client authentication, so this is an omission, not a false statement. Consider adding a line on mutual TLS ...
   - One QUIC connection carries all TCP connections quic-go lets a peer open 100 concurrent bidirectional streams by default (Config.MaxIncomingStreams), so the 101st TCP connection waits. The post doesn't mention it. The ingress also never redials if the QUIC connection drops. Both are gaps, not false claims.
 - `2026-10-10-debugging-multi-cloud-kubernetes-with-cilium-and-kube-slice`
   - Post calls the product 'kube-slice' The project is KubeSlice. The hyphenated name runs through the title, excerpt and prose, so it was left; consider changing it in the body and title.
@@ -399,7 +399,7 @@ No source settled these either way, or changing them is an editorial call.
 - `2026-11-30-wp-rocket-rce-under-active-exploitation-find-patch-and-hunt-webshells`
   - nginx location that denies PHP in uploads and cache Works only if placed before the site's general PHP location, since nginx uses the first matching regex location. The post doesn't say so but tells readers to test for a 403.
 - `2026-12-03-django4shell-finding-exposed-geodjango-apps-patching-fast-and-hunting-for-rce`
-  - CVSS 9.0 The news source cites 9.0 and the CNA record says 8.8/8.7. Corrected to the record at medium confidence; where 9.0 came from was not found.
+  - CVSS 9.0 The news source cites 9.0 and the CVE record says 8.8/8.7. Corrected to the record at medium confidence; where 9.0 came from was not found.
 - `2026-12-04-acronis-backup-plugin-flaw-hits-cisa-kev-find-patch-and-hunt`
   - Blocking 2086/2087 restricts WHM cPanel enables service subdomains by default, so WHM also answers at whm.&lt;domain>. The nft example may still stop it, because the drop rule also hits Apache's loopback proxy connection, but a CSF port restriction may not. Not settled from docs.
 - `2026-12-05-teamcity-build-agent-hijacking-find-exposure-patch-and-hunt-rogue-agents`
