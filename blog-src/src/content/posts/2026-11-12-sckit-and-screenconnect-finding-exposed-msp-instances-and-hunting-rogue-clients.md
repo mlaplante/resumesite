@@ -18,7 +18,7 @@ In practice, this means the exposure comes from your patching and visibility gap
 2. Patch them correctly without destroying evidence.
 3. Hunt for rogue ScreenConnect clients and signs that a server was used as a launch point.
 
-> **A note on specifics:** The public summary I'm working from doesn't list affected version ranges, fixed builds, or the exact technical mechanics of CVE-2026-84869. **Confirm those details in the ConnectWise security advisory** before you act. I won't guess at version numbers, and you shouldn't either.
+> **A note on specifics:** ConnectWise's bulletin says versions before **26.6.5** are affected, and that the flaw is in the ScreenConnect client rather than the server. **Confirm the details in the ConnectWise security advisory** before you act.
 
 ---
 
@@ -120,19 +120,19 @@ If you subscribe to an attack-surface or internet-scanning service, query it for
 
 ### Cloud vs. on-prem
 
-ConnectWise has historically remediated its cloud-hosted ScreenConnect instances on the vendor side, while on-premises customers have to upgrade themselves. **Confirm in the advisory how CVE-2026-84869 was handled for cloud instances.** Don't assume. Even if the vendor patched your cloud instance, you still need to run the hunting steps below, because the patch doesn't undo anything that happened before it was applied.
+ConnectWise has historically remediated its cloud-hosted ScreenConnect instances on the vendor side, while on-premises customers have to upgrade themselves. **Confirm in the advisory how CVE-2026-84869 was handled for cloud instances.** Don't assume. Even if the vendor patched your cloud instance, you still need to reinstall host clients and update access agents yourself, and run the hunting steps below, because the patch doesn't undo anything that happened before it was applied.
 
 ---
 
 ## Step 2: Contain, Preserve, Then Patch
 
-The instinct is to patch immediately, and for most environments that is correct. But this flaw has a 9.9 severity score and is under active exploitation. If an on-prem server was internet-facing and unpatched at any point during the campaign window, **treat it as potentially compromised**. An in-place upgrade overwrites files you may later need for investigation.
+The instinct is to patch immediately, and for most environments that is correct. But this flaw has a 9.9 severity score and is under active exploitation. The vulnerable part is the ScreenConnect **client**, not the server: ConnectWise says servers are not impacted. A malicious guest can get a file transferred and run through an active session without the host confirming it, so the machine most at risk is the **technician's workstation**. If a technician ran a host client older than 26.6.5 during the campaign window, **treat that workstation, and any ScreenConnect login used on it, as potentially compromised**. Check the server too, because a hijacked technician session can push commands to every endpoint. An in-place upgrade overwrites files you may later need for investigation.
 
-Here is the order I recommend for an exposed, unpatched on-prem server:
+Here is the order I recommend for an on-prem deployment that is still unpatched:
 
-1. **Restrict exposure first.** Firewall the web interface down to known technician IPs or put it behind a VPN or zero-trust proxy. If you can't do that quickly, take it offline. Restricting access takes minutes, while forensic imaging takes longer.
+1. **Restrict exposure first.** Firewall the web interface down to known technician IPs or put it behind a VPN or zero-trust proxy. If you can't do that quickly, take it offline. Restricting access takes minutes, while forensic imaging takes longer. It doesn't fix the client flaw, though. If you can't update yet, ConnectWise's temporary mitigation is to deselect the `TransferFiles` permission on every role under Administration > Security > Roles.
 2. **Preserve evidence.** Snapshot the VM if possible. At a minimum, copy the installation directory, especially `App_Data` and any extensions folder, along with Windows Event Logs and IIS or web logs if present.
-3. **Patch to the fixed version listed in the ConnectWise advisory.** Verify the version in the admin console afterward.
+3. **Upgrade to ScreenConnect 26.6.5 or later, then update the clients.** Reinstall the host client on every technician workstation and update the access agents, because upgrading the server alone leaves the vulnerable client in place. Verify the version in the admin console and on the workstations afterward.
 4. **Rotate credentials.** Reset all ScreenConnect user passwords, re-enroll MFA, and rotate any service accounts or API keys tied to the instance.
 5. **Hunt** using the steps below.
 
@@ -335,12 +335,12 @@ Patching CVE-2026-84869 closes this specific hole. The structural fixes below re
 
 ## The Takeaway
 
-The most important fact in this story is that **SCKit exploits a vulnerability that is already patched.** That shifts the conversation from "what's the zero-day?" to "why are so many instances still vulnerable?" The answer is usually inventory: forgotten servers, unclear ownership, and remote access tools treated as background utilities instead of tier-zero infrastructure.
+The most important fact in this story is that **SCKit exploits a vulnerability that is already patched.** That shifts the conversation from "what's the zero-day?" to "why are so many instances still vulnerable?" The answer is usually inventory: forgotten servers, technician clients that were never updated after the server was, unclear ownership, and remote access tools treated as background utilities instead of tier-zero infrastructure.
 
 To summarize the response:
 
 1. Find every instance, including the ones outside your CMDB.
-2. Contain exposure, preserve evidence, then patch to the fixed version in the ConnectWise advisory.
+2. Contain exposure, preserve evidence, then upgrade to 26.6.5 or later and update every host client and access agent.
 3. Hunt the server for persistence: web files, users, extensions, and audit history.
 4. Hunt endpoints for clients calling relays you don't control.
 

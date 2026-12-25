@@ -178,7 +178,7 @@ config system admin user
 end
 ```
 
-Configure this anyway as defense in depth. Do **not** count on it to stop an authentication bypass. Login-time checks are exactly the kind of control a CWE-287 flaw may sidestep. Upstream ACLs are the control you can rely on.
+Configure this on **every** admin account, not just one. [Fortinet's advisory](https://fortiguard.fortinet.com/psirt/FG-IR-26-290) lists trusted hosts on all administrators as an interim workaround for this flaw, and warns that leaving even one account unrestricted keeps the unit accepting access attempts. Keep the upstream ACLs as well, so you aren't relying on the appliance to protect itself.
 
 ### If it's internet-facing and you can't restrict it
 
@@ -305,7 +305,7 @@ A management appliance has a predictable traffic profile: admins in, FortiGates 
 
 ```
 index=netflow (src_ip="10.20.0.10" OR dest_ip="10.20.0.10")
-| where NOT (cidrmatch("10.0.0.0/8", dest_ip) OR cidrmatch("10.0.0.0/8", src_ip))
+| where NOT (cidrmatch("10.0.0.0/8", dest_ip) AND cidrmatch("10.0.0.0/8", src_ip))
 | stats sum(bytes) as total_bytes dc(dest_port) as ports values(dest_port) by src_ip, dest_ip
 | sort - total_bytes
 ```
@@ -332,7 +332,7 @@ Print this, assign owners, and track it to closure:
 - [ ] Inventory every FortiManager and FortiAnalyzer, including lab, cloud, and MSP-managed instances
 - [ ] Determine exposure for each: internet, partner, or internal-only
 - [ ] Restrict admin interfaces to management networks with upstream ACLs and logged denies
-- [ ] Configure trusted hosts as defense in depth
+- [ ] Configure trusted hosts on every admin account
 - [ ] Confirm affected and fixed versions **in the Fortinet advisory**
 - [ ] Snapshot, export logs, and back up configs *before* patching
 - [ ] Patch following Fortinet's documented upgrade path

@@ -123,7 +123,7 @@ With an unauthenticated auth bypass, reachability determines exposure. If attack
 
 ```bash
 nmap -Pn -p 22,80,443 --open -oG - 203.0.113.0/24 \
-  | awk '/open/{print $2}' > externally_open.txt
+  | awk '/\/open\//{print $2}' > externally_open.txt
 
 # Then fingerprint only those hosts
 python3 svm_sweep.py $(sed 's/$/\/32/' externally_open.txt)
@@ -147,7 +147,9 @@ interface Vlan20
  ip access-group ACL-SVM-MGMT-IN out
 ```
 
-The `log` on the deny line matters. Once the ACL is in place, every hit on that rule means something that shouldn't be talking to your SVM tried to, which makes it a useful detection on its own.
+An ACL like this is stateless, so it also drops replies to connections the SVM opens itself. Before the deny line, add permits for the return traffic it needs, such as LDAP, DNS, and NTP.
+
+The `log` on the deny line matters. Once those permits are in place, a hit on that rule means something that shouldn't be talking to your SVM tried to, which makes it a useful detection on its own.
 
 ## Step 3: Patch, and Verify the Patch Took
 

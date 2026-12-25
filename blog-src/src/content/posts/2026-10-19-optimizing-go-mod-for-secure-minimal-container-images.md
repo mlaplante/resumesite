@@ -18,8 +18,8 @@ Consider a scenario where you're building a microservice. During development, yo
 
 Every dependency, whether direct or transitive, contributes to:
 
-1.  **Binary Size:** More code means a larger executable.
-2.  **Build Time:** The Go toolchain needs to resolve and compile all these packages.
+1.  **Binary Size:** More code means a larger executable (only packages your build actually imports are linked in, not everything listed in `go.mod`).
+2.  **Build Time:** The Go toolchain needs to resolve all these modules and compile the packages you import.
 3.  **Vulnerability Surface:** Each package is a potential source of security vulnerabilities. The fewer packages, the fewer potential CVEs to track.
 
 Let's illustrate with a simple `go.mod` example:
@@ -38,7 +38,7 @@ require (
 )
 ```
 
-In this example, `github.com/lib/pq` might only be used for local testing against a PostgreSQL database, while the production environment uses a different data store (e.g., an in-memory cache or another database type). Similarly, `github.com/stretchr/testify` is a testing dependency. Including these in the main `go.mod` means they'll be resolved and potentially compiled into your production binary, even if unused.
+In this example, `github.com/lib/pq` might only be used for local testing against a PostgreSQL database, while the production environment uses a different data store (e.g., an in-memory cache or another database type). Similarly, `github.com/stretchr/testify` is a testing dependency. Listing these in the main `go.mod` means they'll be resolved and downloaded by `go mod download`. They only end up in your production binary if a package in that build actually imports them.
 
 ## Solution 1: Careful Dependency Pruning
 
@@ -60,7 +60,7 @@ The most straightforward optimization is to be ruthless about what you `require`
 
 For testing frameworks and tools, instead of adding them directly to your main `go.mod`, consider using a separate Go module specifically for testing utilities, or rely on `go.mod`'s ability to handle test-only dependencies implicitly.
 
-Go's build system is smart. If a package is *only* imported by `_test.go` files, `go mod tidy` will mark it as `// indirect` and it will not be included in the production binary. However, this relies on proper usage. A common pitfall is importing a test utility into a non-test file.
+Go's build system is smart. If a package is *only* imported by `_test.go` files, it will not be included in the production binary, although `go mod tidy` keeps its module in `go.mod` as a normal direct requirement (`// indirect` means none of your own packages import it directly). However, this relies on proper usage. A common pitfall is importing a test utility into a non-test file.
 
 **Actionable Takeaway:**
 
@@ -88,11 +88,11 @@ Go's build system is smart. If a package is *only* imported by `_test.go` files,
         // ... other test-specific dependencies
     )
     ```
-    This approach means you'd run tests from the `test` directory or use specific `go test -modfile=test/go.mod` commands, which can be cumbersome. Stick to isolating test imports within `_test.go` files first.
+    This approach means you'd run tests from the `test` directory (`cd test && go test ./...`), because `go test ./...` at the root skips nested modules, which can be cumbersome. Stick to isolating test imports within `_test.go` files first.
 
 ## Solution 3: Build Tags for Environment-Specific Dependencies
 
-This is where `go.mod` optimization gets powerful for truly conditional dependencies. Go build tags allow you to include or exclude entire files or sections of code based on arbitrary tags. You can leverage this to conditionally include dependencies.
+This is where `go.mod` optimization gets powerful for truly conditional dependencies. Go build tags allow you to include or exclude entire files based on arbitrary tags. You can leverage this to conditionally include dependencies.
 
 Let's revisit our `github.com/lib/pq` example. Suppose it's only needed for local development.
 
@@ -153,7 +153,7 @@ Let's revisit our `github.com/lib/pq` example. Suppose it's only needed for loca
     }
     ```
 
-4.  **Update `go.mod`:** Remove the direct `require` for `github.com/lib/pq`. Run `go mod tidy`. Go will now mark `github.com/lib/pq` as `// indirect` if it's only pulled in by `db_local.go`, and it won't be included in a default build.
+4.  **Update `go.mod`:** Run `go mod tidy`. Expect `github.com/lib/pq` to stay in `go.mod` as a normal requirement: `go mod tidy` acts as if all build tags are enabled, so it still counts the import in `db_local.go`. What changes is the build itself, which leaves it out by default.
 
 **Building:**
 
@@ -181,7 +181,7 @@ Once your `go.mod` is optimized, your Dockerfile can leverage this. The key is t
 
 ```dockerfile
 # Stage 1: Builder
-FROM golang:1.21-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /app
 
@@ -195,7 +195,7 @@ COPY . .
 # Build the application
 # IMPORTANT: No build tags here for a minimal production build
 # If you had production-specific build tags, add them here:
-# RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o /app/myapp -tags production-tag .
+# RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o /app/myapp -tags production_tag .
 RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o /app/myapp .
 
 # Stage 2: Final minimal image
@@ -216,7 +216,7 @@ ENTRYPOINT ["/app/myapp"]
 
 Notice `CGO_ENABLED=0` and `go build -ldflags "-s -w"`. These are standard best practices for creating minimal, statically linked Go binaries. The `-s` flag omits the symbol table, and `-w` omits DWARF debugging information, both reducing binary size significantly.
 
-By carefully managing your `go.mod` and using build tags, you ensure that the `go mod download` and `go build` steps in your builder stage only pull in and compile what is absolutely necessary for your target environment. This translates directly to smaller, more secure final container images.
+By carefully managing your `go.mod` and using build tags, you ensure that the `go build` step in your builder stage only compiles what is absolutely necessary for your target environment. (`go mod download` still fetches every module required in `go.mod`, including ones used only behind a build tag, but those stay in the builder stage.) This translates directly to smaller, more secure final container images.
 
 ## Conclusion
 

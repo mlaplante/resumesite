@@ -112,6 +112,12 @@ echo "== Certificates =="
 az rest --method get --url "$BASE/certificates?api-version=$API" \
   --query "value[].{name:name, subject:properties.subject, expires:properties.expirationDate, keyVault:properties.keyVault.secretIdentifier}" -o table
 
+echo "== Client secrets: identity providers, OpenID Connect, OAuth 2.0 servers =="
+for kind in identityProviders openidConnectProviders authorizationServers; do
+  az rest --method get --url "$BASE/$kind?api-version=$API" \
+    --query "value[].{name:name, clientId:properties.clientId}" -o table
+done
+
 echo "== Credential manager / authorization providers =="
 az rest --method get --url "$BASE/authorizationProviders?api-version=$API" \
   --query "value[].{name:name, idp:properties.identityProvider}" -o table 2>/dev/null || echo "(none or not supported)"
@@ -141,7 +147,7 @@ grep -EnHi '(authorization|x-api-key|api[-_]?key|bearer|password|secret|token)' 
   | grep -v '{{' # filter out named-value references like {{backend-key}}
 ```
 
-Anything that matches and isn't a `{{named-value}}` reference is a hardcoded secret. It goes on the rotation list, and it gets moved into Key Vault as part of remediation.
+Treat every match as a lead, not a verdict. In a `set-header` policy the header name and its `<value>` usually sit on separate lines, so open the file and read the value next to each hit. Any literal credential there is a hardcoded secret. It goes on the rotation list, and it gets moved into Key Vault as part of remediation.
 
 Product-level and operation-level policies can also contain secrets. If you use APIOps or another extractor, run it now and grep the whole output tree.
 
@@ -208,6 +214,7 @@ done
 - **Certificates:** Reissue client certificates from your CA, upload new ones (preferably via Key Vault), and **revoke the old ones** so backends doing mTLS reject them.
 - **Credential manager connections:** Revoke the refresh tokens or grants at the identity provider, then re-consent. Deleting the connection in APIM is not enough.
 - **Entra ID app secrets used by APIM policies** (for example, `send-request` to a token endpoint): Create a new client secret, update it, and delete the old one. Better yet, switch to `authentication-managed-identity` and eliminate the secret entirely.
+- **Identity provider, OpenID Connect and OAuth 2.0 server client secrets:** Create a new client secret at the provider, update it in APIM, test, and delete the old one.
 - **Tenant-level access keys** (legacy direct management API and Git configuration access): If these are enabled on an instance, regenerate them. Disable them if nobody uses them.
 
 ## Step 4: Hunt
@@ -226,6 +233,10 @@ AzureActivity
     "namedValues/listValue/action",
     "subscriptions/listSecrets/action",
     "tenant/listSecrets/action",
+    "identityProviders/listSecrets/action",
+    "openidConnectProviders/listSecrets/action",
+    "authorizationServers/listSecrets/action",
+    "backends/listSecrets/action",
     "regeneratePrimaryKey", "regenerateSecondaryKey")
 | summarize events = count(),
             firstSeen = min(TimeGenerated),
@@ -297,7 +308,7 @@ Once you've finished rotating, use the momentum to fix the underlying design:
 
 - [ ] Read Microsoft's advisory; confirm affected SKUs, credential types, and timeline
 - [ ] Run the Resource Graph query across every tenant
-- [ ] Inventory named values, subscriptions, backends, certificates, credential manager connections, and policy XML for each instance
+- [ ] Inventory named values, subscriptions, backends, certificates, identity/OpenID Connect/OAuth client secrets, credential manager connections, and policy XML for each instance
 - [ ] Rotate **at the source**, store in Key Vault, repoint APIM, verify, **revoke the old credential**
 - [ ] Hunt the control plane, the gateway, and, most importantly, each backend
 - [ ] Restrict backends to APIM egress and replace secrets with managed identity

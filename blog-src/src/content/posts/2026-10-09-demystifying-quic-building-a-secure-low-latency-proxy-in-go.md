@@ -22,7 +22,7 @@ To appreciate why we’re building this proxy, we need to quickly review the arc
 
 1. **Zero-RTT Connection Establishment (0-RTT):** If a client has connected to the server before, it can send payload data in the very first packet, bypassing the standard 1-RTT or 2-RTT TCP+TLS handshake.
 2. **Stream Multiplexing Without Head-of-Line Blocking:** In TCP, if a single packet in a stream is lost, the operating system pauses delivery for *all* logical streams until that packet is retransmitted. In QUIC, streams are independent at the transport layer. A dropped packet on Stream A does not stall Stream B.
-3. **Connection Migration:** QUIC connections are identified by a 64-bit to 128-bit Connection ID, not the client's source IP and port. If a client switches networks, the QUIC connection survives seamlessly.
+3. **Connection Migration:** QUIC connections are identified by a Connection ID of up to 160 bits (20 bytes), not the client's source IP and port. If a client switches networks, the QUIC connection survives seamlessly.
 4. **User-Space Control:** Because QUIC runs over UDP in user space, you can fine-tune congestion control algorithms (like BBRv2) and loss recovery mechanisms without modifying kernel modules or waiting for host OS upgrades.
 
 ---
@@ -82,7 +82,7 @@ func generateTLSConfig() (*tls.Config, error) {
 		},
 		NotBefore:             time.Now(),
 		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
@@ -118,6 +118,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"time"
 
 	"github.com/quic-go/quic-go"
 )
@@ -152,7 +153,7 @@ func runEgressServer(ctx context.Context, listenAddr string, targetTCPAddr strin
 	}
 }
 
-func handleQUICConnection(ctx context.Context, conn quic.Connection, targetTCPAddr string) {
+func handleQUICConnection(ctx context.Context, conn *quic.Conn, targetTCPAddr string) {
 	defer conn.CloseWithError(0, "connection closed")
 
 	for {
@@ -167,7 +168,7 @@ func handleQUICConnection(ctx context.Context, conn quic.Connection, targetTCPAd
 	}
 }
 
-func handleQUICStream(stream quic.Stream, targetTCPAddr string) {
+func handleQUICStream(stream *quic.Stream, targetTCPAddr string) {
 	defer stream.Close()
 
 	// Dial the actual upstream target service over TCP
@@ -178,21 +179,30 @@ func handleQUICStream(stream quic.Stream, targetTCPAddr string) {
 	}
 	defer tcpConn.Close()
 
-	// Bidirectional pipe between QUIC Stream and TCP Connection
+	// Bidirectional pipe between QUIC Stream and TCP Connection.
+	// Each direction passes on its own end-of-data, so a client that
+	// finishes sending first still gets the whole response.
 	errChan := make(chan error, 2)
 
 	go func() {
 		_, err := io.Copy(tcpConn, stream)
+		tcpConn.(*net.TCPConn).CloseWrite()
 		errChan <- err
 	}()
 
 	go func() {
 		_, err := io.Copy(stream, tcpConn)
+		stream.Close() // closes the send direction only
 		errChan <- err
 	}()
 
-	// Wait for one side to close or fail
-	<-errChan
+	// Wait for both directions, or stop at the first failure
+	for i := 0; i < 2; i++ {
+		if err := <-errChan; err != nil {
+			stream.CancelRead(0)
+			return
+		}
+	}
 }
 ```
 
@@ -211,6 +221,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"time"
 
 	"github.com/quic-go/quic-go"
 )
@@ -263,15 +274,23 @@ func runIngressProxy(ctx context.Context, localTCPAddr string, remoteQUICAddr st
 
 			go func() {
 				_, err := io.Copy(stream, c)
+				stream.Close() // closes the send direction only
 				errChan <- err
 			}()
 
 			go func() {
 				_, err := io.Copy(c, stream)
+				c.(*net.TCPConn).CloseWrite()
 				errChan <- err
 			}()
 
-			<-errChan
+			// Wait for both directions, or stop at the first failure
+			for i := 0; i < 2; i++ {
+				if err := <-errChan; err != nil {
+					stream.CancelRead(0)
+					return
+				}
+			}
 		}(tcpConn)
 	}
 }
@@ -303,14 +322,16 @@ Update your `quic.Config`:
 
 ```go
 quicConfig := &quic.Config{
-    MaxInitialStreamReceiveWindow:     8 * 1024 * 1024,  // 8 MB
-    MaxInitialConnectionReceiveWindow: 16 * 1024 * 1024, // 16 MB
-    KeepAlivePeriod:                   10 * time.Second,
+    InitialStreamReceiveWindow:     8 * 1024 * 1024,  // 8 MB
+    MaxStreamReceiveWindow:         8 * 1024 * 1024,  // Default is 6 MB
+    InitialConnectionReceiveWindow: 16 * 1024 * 1024, // 16 MB
+    MaxConnectionReceiveWindow:     16 * 1024 * 1024, // Default is 15 MB
+    KeepAlivePeriod:                10 * time.Second,
 }
 ```
 
 ### 3. UDP Generic Segmentation Offload (GSO)
-Ensure your deployment targets kernel versions 4.18+ to leverage UDP GSO. `quic-go` automatically attempts to use packet consolidation via GSO when supported by the network interface card (NIC). This drastically reduces CPU consumption by avoiding per-packet syscall overhead.
+Linux gained UDP GSO in 4.18, but `quic-go` only turns it on from kernel 5.0, so target that or newer. `quic-go` automatically attempts to use packet consolidation via GSO when supported by the network interface card (NIC). This drastically reduces CPU consumption by avoiding per-packet syscall overhead.
 
 ---
 

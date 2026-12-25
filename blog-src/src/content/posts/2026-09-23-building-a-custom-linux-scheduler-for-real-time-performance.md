@@ -8,13 +8,13 @@ tags: ["linux", "kernel", "real-time", "scheduling", "performance"]
 excerpt: "In the world of high-performance computing and embedded systems, achieving deterministic, low-latency execution is paramount. While the standard Linux..."
 ---
 
-In the world of high-performance computing and embedded systems, achieving deterministic, low-latency execution is paramount. While the standard Linux schedulers (like CFS – Completely Fair Scheduler) do an admirable job of balancing fairness and throughput across a wide range of workloads, they are not inherently designed for strict real-time guarantees. For applications where predictable response times are non-negotiable – think industrial control systems, high-frequency trading platforms, or critical telecommunications infrastructure – a custom scheduler might be the key.
+In the world of high-performance computing and embedded systems, achieving deterministic, low-latency execution is paramount. While the standard Linux schedulers (like EEVDF, which took over from CFS, the Completely Fair Scheduler, starting with kernel 6.6) do an admirable job of balancing fairness and throughput across a wide range of workloads, they are not inherently designed for strict real-time guarantees. For applications where predictable response times are non-negotiable – think industrial control systems, high-frequency trading platforms, or critical telecommunications infrastructure – a custom scheduler might be the key.
  
 This post dives deep into the architecture of the Linux kernel scheduler and outlines the steps and considerations involved in crafting a custom scheduler tailored for real-time workloads.
  
 ## The Linux Scheduler Landscape
  
-Before we embark on building our own, it's crucial to understand the existing scheduler mechanisms in the Linux kernel. The primary scheduler for normal tasks is CFS. It aims to give each task a "fair" share of CPU time. For real-time tasks, Linux provides the `SCHED_FIFO` (First-In, First-Out) and `SCHED_RR` (Round-Robin) policies. These offer higher priority than CFS tasks and guarantee that a real-time task will run to completion or until it blocks, without being preempted by a lower-priority task.
+Before we embark on building our own, it's crucial to understand the existing scheduler mechanisms in the Linux kernel. The primary scheduler for normal tasks is EEVDF (Earliest Eligible Virtual Deadline First), which began replacing CFS in kernel 6.6. It aims to give each task a "fair" share of CPU time. For real-time tasks, Linux provides the `SCHED_FIFO` (First-In, First-Out) and `SCHED_RR` (Round-Robin) policies, plus `SCHED_DEADLINE`, an Earliest Deadline First policy available since kernel 3.14. `SCHED_FIFO` and `SCHED_RR` offer higher priority than normal tasks and guarantee that a real-time task will run to completion or until it blocks, without being preempted by a lower-priority task.
  
 However, even `SCHED_FIFO` and `SCHED_RR` have limitations when it comes to highly specialized real-time needs. They rely on a fixed priority-based preemptive model, which might not be optimal for scenarios requiring fine-grained control over task execution windows or specific resource guarantees.
  
@@ -24,14 +24,14 @@ You might consider a custom scheduler for several reasons:
  
 *   **Deterministic Latency:** Guaranteeing that a task will execute within a specific, predictable time frame, regardless of other system activity.
 *   **Resource Partitioning:** Isolating critical real-time tasks from non-real-time workloads to prevent interference.
-*   **Specialized Scheduling Algorithms:** Implementing algorithms like Earliest Deadline First (EDF), Rate Monotonic Scheduling (RMS), or custom algorithms that better suit your application's timing constraints.
+*   **Specialized Scheduling Algorithms:** Implementing algorithms like Rate Monotonic Scheduling (RMS) or custom algorithms that better suit your application's timing constraints. (For Earliest Deadline First, try the built-in `SCHED_DEADLINE` policy before writing your own.)
  *   **Power Management Integration:** Tightly coupling scheduling decisions with power states for energy-sensitive real-time systems.
  
 ## The Kernel Scheduler Framework
  
-The Linux kernel scheduler is a modular component. The core scheduler framework provides the necessary hooks and interfaces for different scheduling classes to register themselves and manage their tasks. The key components involved are:
+The Linux kernel scheduler is a modular component. The core scheduler framework provides the necessary hooks and interfaces for different scheduling classes, which are compiled into the kernel, to manage their tasks. The key components involved are:
  
-*   **`struct scheduler_class`:** This structure is the heart of a scheduling class. It defines operations for managing tasks, such as picking the next task to run, enqueueing, dequeuing, and handling context switches.
+*   **`struct sched_class`:** This structure is the heart of a scheduling class. It defines operations for managing tasks, such as picking the next task to run, enqueueing, dequeuing, and handling context switches.
 *   **`struct task_struct`:** Represents a process or thread in the kernel. It contains all the information about a task, including its scheduling policy and priority.
 *   **Runqueues (`struct rq`):** Each CPU has a runqueue that holds all the tasks currently runnable on that CPU, organized by their scheduling classes.
  
@@ -43,22 +43,22 @@ Let's outline the process of creating a simple, hypothetical custom scheduler. W
  
 First, you need to decide on the algorithm. For this example, let's imagine a simple priority-based scheduler that also considers task "readiness" time. A task might be ready to run but needs to wait for a specific microsecond offset from the start of a cycle.
  
-### 2. Implement the `scheduler_class`
+### 2. Implement the `sched_class`
  
-You'll need to define a new `scheduler_class` structure. This involves implementing several callback functions:
+You'll need to define a new `sched_class` structure. This involves implementing several callback functions:
  
 *   `enqueue_task`: Adds a task to your scheduler's runqueue.
 *   `dequeue_task`: Removes a task from your scheduler's runqueue.
 *   `pick_next_task`: Selects the next task to run from your scheduler's runqueue.
 *   `put_prev_task`: Called when the current task is being preempted or descheduled.
-*   `set_curr_task`: Sets the current task for the CPU.
+*   `set_next_task`: Marks the chosen task as the CPU's current task.
 *   `task_tick`: Called periodically by the timer interrupt for time-slicing or other per-tick logic.
-*   `switched_to`: Called when a task is switched to or from your scheduler.
+*   `switched_to` and `switched_from`: Called when a task is moved to or away from your scheduler.
  
 Here's a *highly simplified* conceptual snippet of what `pick_next_task` might look like for a priority-based scheduler:
  
 ```c
-// Inside your scheduler_class implementation
+// Inside your sched_class implementation
 static struct task_struct *custom_pick_next_task(struct rq *rq, struct task_struct *prev, struct rq_flags *rf) {
     struct custom_rq *custom_rq = &rq->custom; // Assuming you have a custom_rq per CPU
     struct custom_task *ct;
@@ -80,37 +80,24 @@ static struct task_struct *custom_pick_next_task(struct rq *rq, struct task_stru
  
 ### 3. Register Your Scheduler
  
-You need to register your `scheduler_class` with the kernel's scheduler framework. This is typically done during module initialization.
+The kernel has no function for registering a `sched_class`, and you can't add one from a loadable module. A new class has to be compiled into the kernel: you define it with the `DEFINE_SCHED_CLASS()` macro from the private header `kernel/sched/sched.h`, then add its section to the `SCHED_DATA` list in `include/asm-generic/vmlinux.lds.h`. The position in that list sets its priority relative to the other classes.
  
 ```c
-// In your scheduler module's init function
-static struct scheduler_class custom_sched_class = {
-    .next           = &fair_sched_class, // Link to the next scheduler class
+// Illustrative: built into the kernel tree under kernel/sched/, not a loadable module
+#include "sched.h"
+ 
+DEFINE_SCHED_CLASS(custom) = {
     .enqueue_task   = custom_enqueue_task,
     .dequeue_task   = custom_dequeue_task,
     .pick_next_task = custom_pick_next_task,
+    .put_prev_task  = custom_put_prev_task,
+    .set_next_task  = custom_set_next_task,
+    .task_tick      = custom_task_tick,
     // ... other callbacks
 };
- 
-static int __init custom_scheduler_init(void) {
-    // Register your scheduler class
-    // This is a conceptual example; actual registration involves more kernel internals
-    register_scheduler_class(&custom_sched_class);
-    pr_info("Custom Scheduler loaded\n");
-    return 0;
-}
-module_init(custom_scheduler_init);
- 
-static void __exit custom_scheduler_exit(void) {
-    unregister_scheduler_class(&custom_sched_class);
-    pr_info("Custom Scheduler unloaded\n");
-}
-module_exit(custom_scheduler_exit);
- 
-MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Your Name");
-MODULE_DESCRIPTION("Custom Real-Time Scheduler");
 ```
+ 
+If you want a scheduler you can load and unload at runtime, look at `sched_ext`, in mainline since kernel 6.12. It lets you write the scheduling policy as a set of BPF programs, and the kernel falls back to its default scheduler if yours misbehaves. Its class ranks below the deadline and real-time classes, though, so it doesn't replace them for hard real-time work.
  
 ### 4. Task Management and System Calls
  

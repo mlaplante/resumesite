@@ -75,7 +75,8 @@ lsmod | grep -qw '^nfsd' && nfsd_mod="loaded"
 
 versions=$(cat /proc/fs/nfsd/versions 2>/dev/null | tr ' ' ';')
 threads=$(cat /proc/fs/nfsd/threads 2>/dev/null || echo 0)
-svc=$(systemctl is-active nfs-server 2>/dev/null || systemctl is-active nfs-kernel-server 2>/dev/null || echo "n/a")
+svc=$({ systemctl is-active nfs-server || systemctl is-active nfs-kernel-server; } 2>/dev/null | tail -n1)
+svc=${svc:-n/a}
 listen=$(ss -Hltn 'sport = :2049' 2>/dev/null | awk '{print $4}' | paste -sd';')
 exports=$(exportfs -s 2>/dev/null | wc -l)
 
@@ -86,7 +87,7 @@ Push it out with whatever you already use (Ansible, SSM Run Command, Salt, a `fo
 
 ```bash
 ansible all -b -m script -a ./nfsd-inventory.sh -o \
-  | awk -F' => ' '{print $2}' > nfsd-inventory.csv
+  | sed -n 's/^[^|]*| [A-Z]* => //p' | jq -r '.stdout_lines[]' > nfsd-inventory.csv
 ```
 
 A non-zero `threads` value is the clearest signal that knfsd is serving. `exportfs -s` tells you what's exported. Pay close attention to anything exported to `*`, to broad subnets, or with `no_root_squash`.
@@ -132,6 +133,9 @@ This only affects the **server**. NFS client mounts use different modules and ke
 Restrict 2049 and 111 to the clients that actually need them. A minimal nftables guard looks like this:
 
 ```bash
+# nft -f only loads the rules until the next reboot. To keep them, include this file from
+# the config your nftables service loads (/etc/nftables.conf on Debian/Ubuntu).
+sudo mkdir -p /etc/nftables.d
 sudo tee /etc/nftables.d/nfs-guard.nft >/dev/null <<'EOF'
 table inet nfs_guard {
   set nfs_clients {
@@ -190,9 +194,12 @@ Then verify. People skip this step constantly, and it's exactly where "patched" 
 # RHEL family
 rpm -q --changelog kernel-core | grep -m1 -B2 'CVE-2026-99362'
 
-# Debian/Ubuntu (check the installed, not yet running, version)
-apt changelog linux-image-$(dpkg -l 'linux-image-[0-9]*' | awk '/^ii/{print $3}' | sort -V | tail -1) 2>/dev/null \
-  | grep -m1 'CVE-2026-99362'
+# Debian (check the installed, not yet running, version)
+pkg=$(dpkg -l 'linux-image-[0-9]*' | awk '/^ii/{print $2}' | sort -V | tail -1)
+apt changelog "$pkg" 2>/dev/null | grep -m1 'CVE-2026-99362'
+
+# Ubuntu: the signed linux-image changelog doesn't list CVEs, so read linux-modules instead
+apt changelog "linux-modules-${pkg#linux-image-}" 2>/dev/null | grep -m1 'CVE-2026-99362'
 ```
 
 If the CVE isn't in the changelog, go back to the vendor advisory before declaring victory. Some vendors list fixes only in their security trackers.
@@ -250,7 +257,8 @@ Kernel exploits often aren't clean. Failed or unstable attempts can leave oopses
 
 ```bash
 # Kernel messages mentioning nfsd/sunrpc problems
-journalctl -k --since "-30d" | grep -Ei 'nfsd|sunrpc|svc_|BUG:|Oops|general protection|KASAN|refcount'
+# (not "journalctl -k", which limits the search to the current boot)
+journalctl _TRANSPORT=kernel --since "-30d" | grep -Ei 'nfsd|sunrpc|svc_|BUG:|Oops|general protection|KASAN|refcount'
 
 # Unexpected reboots or crashes
 last -x reboot shutdown | head -20

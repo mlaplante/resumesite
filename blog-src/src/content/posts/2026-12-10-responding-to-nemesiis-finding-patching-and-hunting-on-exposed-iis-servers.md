@@ -144,7 +144,7 @@ $patchStatus | Where-Object { $_.MissingKBs -or $_.PendingReboot } | Format-Tabl
 
 Two practical notes:
 
-- **`Get-HotFix` can miss things.** Cumulative updates on newer Windows Server releases sometimes don't show up the way you expect. That's why the script also captures `CurrentBuild.UBR`. Compare it against the fixed build in the advisory.
+- **`Get-HotFix` can miss things.** Cumulative updates on newer Windows Server releases sometimes don't show up the way you expect. That's why the script also captures `CurrentBuild.UBR`, which you can compare against a fixed Windows build. It doesn't prove the .NET fix is there: on Windows Server 2019 and later, the .NET Framework update ships separately from the Windows cumulative update. Check for the .NET KB and the fixed .NET Framework version in the advisory as well.
 - **Pending reboot means unpatched.** The vulnerable code is still loaded in `w3wp.exe` until the box restarts. Count these as exposed in your metrics.
 
 ### If You Can't Patch Tonight

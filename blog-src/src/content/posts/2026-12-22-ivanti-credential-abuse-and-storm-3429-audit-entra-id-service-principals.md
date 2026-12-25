@@ -8,7 +8,7 @@ tags: ["entra-id", "incident-response", "threat-hunting", "identity-security", "
 excerpt: "Microsoft disclosed details of a campaign it tracks as Storm-3429. Per the report, it targeted Ivanti's service principals and application..."
 ---
 
-Microsoft disclosed details of a campaign it tracks as **Storm-3429**. Per the report, it targeted Ivanti's service principals and application integrations created under Entra ID tenants, with activity observed since December 19, 2026. Microsoft describes it as involving unauthorized access and use of application credentials, and the headline characterizes it as suspected AI-assisted.
+Microsoft disclosed details of a campaign it tracks as **Storm-3429**. Per the report, it targeted Ivanti's service principals and application integrations created under Entra ID tenants, with the first confirmed sign-in on December 18, 2026. Microsoft describes it as involving unauthorized access and use of application credentials, and the headline characterizes it as suspected AI-assisted.
 
 The summary I have is truncated, so I won't speculate about which Ivanti products are affected, what data was accessed, or what the indicators are. **Read the Microsoft and Ivanti advisories for scope, affected products, IOCs, and vendor-recommended remediation.**
 
@@ -51,8 +51,9 @@ Then enumerate credentials on both the app registration and the service principa
 ```powershell
 $report = foreach ($sp in $sps) {
   $app = Get-MgApplication -Filter "appId eq '$($sp.AppId)'" -ErrorAction SilentlyContinue
+  $spCreds = Get-MgServicePrincipal -ServicePrincipalId $sp.Id -Property Id,PasswordCredentials,KeyCredentials
 
-  foreach ($pw in $app.PasswordCredentials) {
+  foreach ($pw in @($app.PasswordCredentials; $spCreds.PasswordCredentials) | Where-Object KeyId) {
     [pscustomobject]@{
       App        = $sp.DisplayName
       AppId      = $sp.AppId
@@ -63,7 +64,7 @@ $report = foreach ($sp in $sps) {
       End        = $pw.EndDateTime
     }
   }
-  foreach ($kc in $app.KeyCredentials) {
+  foreach ($kc in @($app.KeyCredentials; $spCreds.KeyCredentials) | Where-Object KeyId) {
     [pscustomobject]@{
       App   = $sp.DisplayName
       AppId = $sp.AppId
@@ -81,7 +82,7 @@ $report | Sort-Object Start -Descending | Format-Table -AutoSize
 
 Flag anything that is:
 
-- **Created on or after December 19, 2026** and not tied to a change ticket
+- **Created on or after December 17, 2026** and not tied to a change ticket
 - **Long-lived** (multi-year secrets)
 - **Unexpected in count** (an app with three secrets when you documented one)
 
@@ -122,7 +123,7 @@ Send Entra audit and sign-in logs to Log Analytics or Sentinel. Service principa
 
 ```kusto
 AuditLogs
-| where TimeGenerated >= datetime(2026-12-19)
+| where TimeGenerated >= datetime(2026-12-17)
 | where OperationName in (
     "Add service principal credentials",
     "Update application – Certificates and secrets management ",
@@ -145,15 +146,15 @@ Exact `OperationName` strings vary slightly (note the trailing space on one of t
 
 ```kusto
 let lookback = 30d;
-let recent = 3d;
+let huntStart = datetime(2026-12-17);   // Microsoft's suggested start for this campaign
 let ivantiApps = dynamic(["<appId-1>", "<appId-2>"]);
 let baseline =
   AADServicePrincipalSignInLogs
-  | where TimeGenerated between (ago(lookback) .. ago(recent))
+  | where TimeGenerated between ((huntStart - lookback) .. huntStart)
   | where AppId in (ivantiApps)
   | distinct AppId, IPAddress;
 AADServicePrincipalSignInLogs
-| where TimeGenerated >= ago(recent)
+| where TimeGenerated >= huntStart
 | where AppId in (ivantiApps)
 | where ResultType == "0"
 | join kind=leftanti baseline on AppId, IPAddress
@@ -208,7 +209,7 @@ Keep lifetimes short. Prefer certificates or federated credentials over client s
 
 - Treat the Microsoft and Ivanti advisories as the source of truth for scope and IOCs.
 - Inventory Ivanti-related apps, credentials, permissions, and owners today.
-- Hunt from at least December 19, 2026 forward, but include a baseline window so "new" has meaning.
+- Hunt from at least December 17, 2026 forward, but include a baseline window so "new" has meaning.
 - Rotate in a way that proves the new credential works before removing the old one, and shorten lifetimes.
 - Make credential changes on service principals a high-signal alert permanently, not just for this incident.
 

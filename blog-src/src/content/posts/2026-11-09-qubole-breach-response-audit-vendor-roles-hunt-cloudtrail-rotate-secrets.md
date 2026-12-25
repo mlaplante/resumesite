@@ -127,6 +127,8 @@ def main():
                     last_used = detail.get("RoleLastUsed", {})
                     attached = iam.list_attached_role_policies(
                         RoleName=role["RoleName"])["AttachedPolicies"]
+                    inline = iam.list_role_policies(
+                        RoleName=role["RoleName"])["PolicyNames"]
                     findings.append({
                         "role": role["RoleName"],
                         "external_principal": p,
@@ -134,6 +136,7 @@ def main():
                         "last_used": str(last_used.get("LastUsedDate", "never")),
                         "last_region": last_used.get("Region", "-"),
                         "managed_policies": [a["PolicyName"] for a in attached],
+                        "inline_policies": inline,
                     })
     print(json.dumps(findings, indent=2, default=str))
 
@@ -141,7 +144,7 @@ if __name__ == "__main__":
     main()
 ```
 
-Run it across every account using your org's audit role. Then sort the output into three buckets:
+Run it across every account using your org's audit role. `list_accounts` only works from the management account or a delegated administrator, so create the `org` client with credentials for one of those, and the `iam` client with each member account's role. Then sort the output into three buckets:
 
 - **Known and needed.** Document an owner, a business justification, and a review date.
 - **Known but stale.** If `last_used` is months old, delete the role. Unused vendor trust is pure risk.
@@ -228,14 +231,20 @@ Here's what each group of events tells you:
 
 ### The S3 data-event gap
 
-S3 object-level reads (`GetObject`) are **data events**. They're not logged by default. If you never enabled S3 data events on the buckets the vendor role could read, you won't see them in CloudTrail. In that case, check S3 server access logs if you had them enabled, and VPC flow logs or S3 request metrics for volume anomalies.
+S3 object-level reads (`GetObject`) are **data events**. They're not logged by default. If you never enabled S3 data events on the buckets the vendor role could read, you won't see them in CloudTrail. In that case, check S3 server access logs if you had them enabled, and S3 request metrics for volume anomalies. VPC flow logs won't show these reads: they only cover traffic through network interfaces in your own VPCs, and someone using a cross-account role can call S3 from anywhere outside them.
 
-If you have no object-level visibility, plan as though everything the role could read was read. Then go enable data events on sensitive buckets today:
+If you have no object-level visibility, plan as though everything the role could read was read. Then go enable data events on sensitive buckets today. This call overwrites the trail's existing event selectors, so keep the management-events selector in the list and carry over any others you already use:
 
 ```bash
 aws cloudtrail put-event-selectors \
   --trail-name org-trail \
   --advanced-event-selectors '[
+    {
+      "Name": "Log all management events",
+      "FieldSelectors": [
+        { "Field": "eventCategory", "Equals": ["Management"] }
+      ]
+    },
     {
       "Name": "S3 data events for sensitive buckets",
       "FieldSelectors": [
@@ -256,7 +265,7 @@ aws cloudtrail lookup-events \
   --lookup-attributes AttributeKey=EventName,AttributeValue=GetSecretValue \
   --start-time 2026-09-01T00:00:00Z \
   --query 'Events[].CloudTrailEvent' --output text \
-  | jq -r 'fromjson | select(.userIdentity.sessionContext.sessionIssuer.arn | test("VendorRoleName")) 
+  | jq -r 'select(.userIdentity.sessionContext.sessionIssuer.arn // "" | test("VendorRoleName")) 
            | [.eventTime, .sourceIPAddress, .requestParameters.secretId] | @tsv'
 ```
 
@@ -371,7 +380,7 @@ Once the fire's out, tighten every third-party trust in your estate, not just Qu
 }
 ```
 
-**Alert on vendor behavior in real time.** An EventBridge rule on `AssumeRole` from the vendor account, routed to a Lambda that checks the source IP against an allowlist, takes an afternoon to build. It would have turned a 12-day window into minutes:
+**Alert on vendor behavior in real time.** An EventBridge rule on `AssumeRole` from the vendor account, routed to a Lambda that checks the source IP against an allowlist, takes an afternoon to build. Set the rule's state to `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`: CloudTrail records `AssumeRole` as read-only, and a rule in the default `ENABLED` state doesn't match read-only management events. Built that way, it would have turned a 12-day window into minutes:
 
 ```json
 {

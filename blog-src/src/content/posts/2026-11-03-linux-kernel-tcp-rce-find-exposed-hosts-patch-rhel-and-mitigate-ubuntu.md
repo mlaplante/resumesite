@@ -189,7 +189,8 @@ If that returns nothing on a RHEL 8, 9, or 10 host, suspect your content pipelin
       when: reboot_check.rc == 1
 
     - name: Verify CVE is no longer listed as applicable
-      ansible.builtin.command: dnf updateinfo list --cve CVE-2026-98432
+      # -q matters: without it dnf prints status lines to stdout and this check always fails
+      ansible.builtin.command: dnf -q updateinfo list --cve CVE-2026-98432
       register: post_check
       changed_when: false
       failed_when: post_check.stdout | trim | length > 0
@@ -318,7 +319,7 @@ canonical-livepatch status --verbose
 pro fix CVE-2026-98432 --dry-run
 ```
 
-`pro fix` is useful because it reports what Canonical considers the remediation path *for that specific host*. That can differ across releases and kernel flavors.
+`pro fix` is useful because it reports what Canonical considers the remediation path *for that specific host*. That can differ across releases and kernel flavors. Don't read its last line as proof, though: with `--dry-run` it assumes the upgrade it lists would succeed, so it can end in "is resolved" on a host that is still vulnerable.
 
 ### Lever 3: Selectively Use the Testing Channel for Tier 0
 
@@ -419,8 +420,12 @@ case "$ID" in
       status=VULNERABLE
     fi ;;
   ubuntu)
-    # Defer to Ubuntu Pro's assessment where available
-    if pro fix CVE-2026-98432 --dry-run 2>/dev/null | grep -qi "is resolved"; then
+    # FIXED_KERNEL: first fixed version for this release *and* flavor, from
+    # Canonical's CVE tracker, written as <version>-<flavor> (e.g. ...-generic)
+    booted=$(awk '{print $2}' /proc/version_signature 2>/dev/null)
+    flavor=$(echo "$running" | sed -E 's/^[0-9.]+-[0-9]+-//')
+    if [[ -n "$booted" && "${FIXED_KERNEL:-}" == *"-$flavor" ]] &&
+       dpkg --compare-versions "${booted%-"$flavor"}" ge "${FIXED_KERNEL%-"$flavor"}"; then
       status=fixed
     else
       status=CHECK
@@ -431,7 +436,7 @@ esac
 echo "$(hostname),$ID,$VERSION_ID,$running,$status"
 ```
 
-The Ubuntu branch reports `CHECK` rather than `VULNERABLE` because the exact wording of `pro fix` output can change between client versions. Validate the match string against your environment before you build dashboards on it.
+The Ubuntu branch reports `CHECK` rather than `VULNERABLE` when `FIXED_KERNEL` isn't set for that host's flavor, as well as when the booted kernel is older than the fix. Set it per release and flavor, because each one has its own version numbers. I don't use `pro fix --dry-run` here, since it can say "is resolved" before anything is installed.
 
 **Watch the Ubuntu channel.** Subscribe to Ubuntu Security Notices and watch Canonical's CVE tracker entry for CVE-2026-98432. When the status changes from testing to released, that triggers your normal emergency patch run.
 

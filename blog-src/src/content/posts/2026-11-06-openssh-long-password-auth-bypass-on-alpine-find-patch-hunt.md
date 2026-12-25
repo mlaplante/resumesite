@@ -20,7 +20,7 @@ Alpine is everywhere in container land, so the work splits into three parts: fin
 
 ## Why this one deserves a fast response
 
-Key-only SSH is the standard hardening advice. Admins lock the password field (`!` or `*` in `/etc/shadow`), disable passwords, and move on. A bug that turns "no usable password" into "log in with a long junk string" undermines that assumption. Three things make it urgent:
+Key-only SSH is the standard hardening advice. Admins put `*` in the password field of `/etc/shadow` so that no password can match, leave `PasswordAuthentication` at its default of `yes`, and move on. A bug that turns "no usable password" into "log in with a long junk string" undermines that assumption. Three things make it urgent:
 
 1. **The attacker needs only a username.** Names like `root`, `admin`, `git`, `ubuntu`, and `deploy` are guessable or discoverable.
 2. **Alpine is common in odd places.** Bastion containers, CI runners, network appliances, sidecar debug images, and "temporary" SSH-enabled containers that became permanent.
@@ -51,7 +51,7 @@ If you have an inventory, a simple loop gets you a first pass:
 ```sh
 while read -r host; do
   printf '%s\t' "$host"
-  ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" \
+  ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$host" \
     '. /etc/os-release; [ "$ID" = alpine ] && apk list -I 2>/dev/null | grep -E "^openssh-server" || echo "not-alpine-or-none"' \
     2>&1 | tr '\n' ' '
   echo
@@ -116,8 +116,9 @@ kubectl get svc -A -o json | jq -r '
 Not every installed `sshd` is equally dangerous. Rank by reachability first, then by which accounts exist.
 
 ```sh
-# Accounts with empty or locked password fields
-awk -F: '{ s=$2; t = (s=="") ? "EMPTY" : (s ~ /^[!*]/) ? "LOCKED" : "HASH"; print $1, t }' /etc/shadow
+# Accounts by password field. STAR (exactly "*") is what this bug exposes;
+# sshd without PAM refuses accounts locked with "!" outright
+awk -F: '{ s=$2; t = (s=="") ? "EMPTY" : (s=="*") ? "STAR" : (s ~ /^[!*]/) ? "LOCKED" : "HASH"; print $1, t }' /etc/shadow
 
 # Effective sshd config for a specific user/source
 sshd -T -C user=root,host=localhost,addr=127.0.0.1 | \
@@ -188,7 +189,7 @@ grep -E 'sshd.*Accepted' /var/log/messages \
  | sort | uniq -c | sort -rn | head -50
 ```
 
-The key question is whether any `Accepted password` or `Accepted keyboard-interactive` event appears for an account that is locked or has an empty password field and is supposed to use keys only. Cross-reference with the `awk` shadow listing from Step 1.
+The key question is whether any `Accepted password` or `Accepted keyboard-interactive` event appears for an account whose password field is `*` (STAR in the listing) and that is supposed to use keys only. Cross-reference with the `awk` shadow listing from Step 1.
 
 Also look for oddities:
 
@@ -204,9 +205,9 @@ SSH payloads are encrypted, so you can't read password length directly. You can 
 
 ```sh
 # Current established SSH sessions
-ss -tnp state established '( sport = :22 )'
-# Recent logins
-last -aiF | head -50
+ss -tnp state established '( sport = :22 )'   # needs iproute2; otherwise: netstat -tnp | grep ':22 '
+# Recent logins: Alpine's sshd is built without wtmp, so `last` won't list them. Use the log
+grep -E 'sshd.*Accepted' /var/log/messages | tail -50
 ```
 
 ### Post-compromise checks
@@ -215,18 +216,18 @@ If you find a suspicious login, check for the usual persistence:
 
 ```sh
 # Modified authorized_keys files
-find / -xdev -name authorized_keys -mtime -14 -ls 2>/dev/null
+find / -xdev -name authorized_keys -mtime -14 -exec ls -l {} \; 2>/dev/null
 
 # New or changed accounts
 awk -F: '$3==0 || $7 !~ /(nologin|false)$/ {print}' /etc/passwd
-ls -l --time-style=full-iso /etc/passwd /etc/shadow /etc/group
+ls -l --full-time /etc/passwd /etc/shadow /etc/group
 
 # Cron and startup hooks
 ls -la /etc/crontabs /etc/periodic /etc/local.d 2>/dev/null
 rc-update show
 
 # Recently modified executables and unexpected listeners
-find / -xdev -type f -perm -111 -mtime -14 -ls 2>/dev/null | head -100
+find / -xdev -type f -perm -111 -mtime -14 -exec ls -l {} \; 2>/dev/null | head -100
 netstat -lntp
 ```
 

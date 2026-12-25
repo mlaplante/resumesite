@@ -12,7 +12,7 @@ In modern infrastructure, edge proxies and ingress controllers sit at the absolu
 
 Memory safety at the edge shouldn't cost performance. Rust has shifted the landscape here, offering zero-cost abstractions, memory safety without a garbage collector, and a world-class asynchronous ecosystem.
 
-In this deep dive, we will build a production-ready, highly secure, and concurrent TLS-terminating reverse proxy using `tokio`, `rustls`, and `hyper`. We'll focus on strict TLS 1.3/1.2 configurations, zero-copy socket forwarding, memory-efficient streaming, and robust error handling.
+In this deep dive, we will build a production-ready, highly secure, and concurrent TLS-terminating reverse proxy using `tokio`, `rustls`, and `hyper`. We'll focus on strict TLS 1.3/1.2 configurations, memory-efficient streaming, and robust error handling.
 
 ---
 
@@ -21,7 +21,7 @@ In this deep dive, we will build a production-ready, highly secure, and concurre
 Our proxy will execute a common edge pattern:
 1. Accept raw TCP connections on an encrypted public interface (e.g., port 443).
 2. Perform a fast, secure TLS handshake using `tokio-rustls`.
-3. Hand off the decrypted stream to `hyper` to parse HTTP/1.1 or HTTP/2 requests.
+3. Hand off the decrypted stream to `hyper` to parse HTTP/1.1 requests.
 4. Proxy the HTTP request to an internal upstream service, streaming the response body back to the client.
 
 ```
@@ -34,7 +34,7 @@ Our proxy will execute a common edge pattern:
 
 ### Step 1: Setting Up the Cargo Environment
 
-Let's begin with our dependencies. We'll use `tokio` for the async runtime, `rustls` (via `tokio-rustls`) for crypto operations, and `hyper` for HTTP processing. `rustls` is crucial here: it's written in safe Rust, relies on `ring` for cryptography, and explicitly excludes legacy, insecure TLS features (like SSLv3, RC4, or MD5).
+Let's begin with our dependencies. We'll use `tokio` for the async runtime, `rustls` (via `tokio-rustls`) for crypto operations, and `hyper` for HTTP processing. `rustls` is crucial here: it's written in safe Rust, delegates cryptography to a pluggable provider (`aws-lc-rs` by default; we opt in to `ring` below), and explicitly excludes legacy, insecure TLS features (like SSLv3, RC4, or MD5).
 
 Add the following to your `Cargo.toml`:
 
@@ -46,7 +46,7 @@ edition = "2021"
 
 [dependencies]
 tokio = { version = "1.38", features = ["full"] }
-tokio-rustls = "0.26"
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
 rustls-pki-types = "1.7"
 hyper = { version = "1.4", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
@@ -61,7 +61,7 @@ anyhow = "1.0"
 
 ### Step 2: Configuring Hardened TLS Server Parameters
 
-Default settings are rarely sufficient for high-security environments. We want to restrict cipher suites to modern authenticated encryption (AEAD) algorithms, enforce ALPN (Application-Layer Protocol Negotiation) for HTTP/2 and HTTP/1.1, and ensure perfect forward secrecy (PFS).
+Default settings are rarely sufficient for high-security environments. We want to restrict cipher suites to modern authenticated encryption (AEAD) algorithms, set ALPN (Application-Layer Protocol Negotiation) to match what the proxy serves, and ensure perfect forward secrecy (PFS).
 
 Here is how we build a hardened `ServerConfig`:
 
@@ -69,38 +69,35 @@ Here is how we build a hardened `ServerConfig`:
 use std::sync::Arc;
 use tokio_rustls::rustls::server::ServerConfig;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tokio_rustls::rustls::ALL_CIPHER_SUITES;
+use tokio_rustls::rustls::crypto::{ring, CryptoProvider};
 
 pub fn create_hardened_tls_config(
     certs: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> anyhow::Result<Arc<ServerConfig>> {
-    // Select modern, secure cipher suites (TLS 1.2 & TLS 1.3)
-    let cipher_suites = ALL_CIPHER_SUITES
-        .iter()
-        .filter(|cs| cs.usable_for_protocol_version(tokio_rustls::rustls::ProtocolVersion::TLSv1_3) 
-                 || cs.usable_for_protocol_version(tokio_rustls::rustls::ProtocolVersion::TLSv1_2))
-        .cloned()
-        .collect::<Vec<_>>();
+    // Select modern, secure cipher suites (TLS 1.2 & TLS 1.3). Everything in this list
+    // is AEAD with forward secrecy; trim it here if your policy is stricter.
+    let provider = CryptoProvider {
+        cipher_suites: ring::ALL_CIPHER_SUITES.to_vec(),
+        ..ring::default_provider()
+    };
 
-    let mut config = ServerConfig::builder_with_provider(
-        rustls::crypto::ring::default_provider().into()
-    )
+    let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
     .with_safe_default_protocol_versions()?
     .with_no_client_auth()
     .with_single_cert(certs, key)?;
 
-    // Enforce HTTP/2 and HTTP/1.1 via ALPN
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    // Only advertise what Step 3 actually serves
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
 
-    // Disable session tickets if key rotation isn't configured, favoring session IDs
+    // rustls leaves `config.ticketer` disabled by default and keeps resumption state in memory
     config.require_ems = true; // Require Extended Master Secret for TLS 1.2
 
     Ok(Arc::new(config))
 }
 ```
 
-By explicitly declaring ALPN protocols (`h2`, `http/1.1`), `rustls` negotiates the application protocol during the initial TLS handshake. This eliminates an extra network round-trip before `hyper` begins processing HTTP frames.
+By explicitly declaring ALPN protocols (`http/1.1` here), `rustls` negotiates the application protocol during the initial TLS handshake. This eliminates an extra network round-trip before `hyper` begins processing requests. Don't add `h2` until the server side can speak it (for example with `hyper_util::server::conn::auto`), or HTTP/2 clients will fail right after the handshake.
 
 ---
 
@@ -289,6 +286,6 @@ strip = true
 
 1. **Memory Safety without Performance Penalty**: By leveraging Rust, `tokio-rustls`, and `hyper`, we achieve performance comparable to C-based solutions while eliminating whole classes of memory-corruption bugs (buffer overflows, use-after-free).
 2. **Explicit Crypto**: `rustls` removes legacy, dangerous protocol fallbacks by default, ensuring your edge proxy complies with strict security baselines out-of-the-box.
-3. **Zero-Copy Architecture**: Using `TokioIo` and streaming response bodies via `BoxBody` prevents full-payload buffering in RAM, ensuring memory consumption remains stable even under heavy throughput.
+3. **Streaming Architecture**: Using `TokioIo` and streaming response bodies via `BoxBody` prevents full-payload buffering in RAM, ensuring memory consumption remains stable even under heavy throughput.
 
 Building edge infrastructure in Rust guarantees that security and speed are shared design goals—not trade-offs.

@@ -5,10 +5,10 @@ category: "thought-leadership"
 tags: ["exchange", "incident-response", "xss", "threat-hunting", "powershell"]
 # series: ""      # optional: set the same value on every part of a multi-part series
 # seriesOrder: 1   # this post's position within that series
-excerpt: "On Sunday, December 7, 2026, Microsoft disclosed that attackers are actively exploiting a previously unknown vulnerability in Outlook Web Access..."
+excerpt: "On Sunday, December 6, 2026, Microsoft disclosed that attackers are actively exploiting a previously unknown vulnerability in Outlook Web Access..."
 ---
 
-On Sunday, December 7, 2026, Microsoft disclosed that attackers are actively exploiting a previously unknown vulnerability in Outlook Web Access (OWA), the webmail front end for on-premises Exchange Server. It is tracked as **CVE-2026-145693** and carries a **CVSS score of 9.3**. No patch is available.
+On Sunday, December 6, 2026, Microsoft disclosed that attackers are actively exploiting a previously unknown vulnerability in Outlook Web Access (OWA), the webmail front end for on-premises Exchange Server. It is tracked as **CVE-2026-145693** and carries a **CVSS score of 9.3**. No patch is available.
 
 The attack works like this. An attacker sends a specially crafted email. When a user opens it in OWA, and certain other interaction conditions are met, the email runs malicious JavaScript inside that user's authenticated webmail session.
 
@@ -123,9 +123,8 @@ The Exchange Emergency Mitigation Service exists for exactly this situation. It 
 Get-OrganizationConfig | Format-List MitigationsEnabled
 Get-ExchangeServer | Format-List Name, MitigationsEnabled, MitigationsApplied, MitigationsBlocked
 
-# Force a refresh of mitigation config on the local server
-Get-ExchangeDiagnosticInfo -Server $env:COMPUTERNAME `
-  -Process MSExchangeHMWorker -Component VariantConfiguration -Argument Refresh
+# Force a mitigation check on the local server (it runs about 10 minutes after the restart)
+Restart-Service MSExchangeMitigation
 ```
 
 If `MitigationsEnabled` is false, or your servers can't reach the Office Config Service endpoint, EEMS won't help you. Servers on CUs too old to support EEMS also miss out. Fix those gaps now. You'll want them for the next zero-day too.
@@ -184,14 +183,14 @@ data:text/html
 <meta\b[^>]*http-equiv\s*=\s*["']?refresh
 ```
 
-As an Exchange transport rule, a quarantine-for-review approach looks like this:
+As an Exchange transport rule, a hold-for-review approach looks like this. The `-Quarantine` action works only on Edge Transport servers, so this version holds matches for a moderator's approval. Have the moderator review them in Outlook desktop, not OWA:
 
 ```powershell
 New-TransportRule -Name "TEMP-CVE-2026-145693-Suspicious-HTML" `
   -FromScope NotInOrganization `
   -SubjectOrBodyMatchesPatterns '<script\b','javascript:','\bonerror\s*=','\bonload\s*=','srcdoc\s*=','data:text/html' `
   -SetHeaderName "X-Sec-Hold" -SetHeaderValue "CVE-2026-145693-review" `
-  -Quarantine $true `
+  -ModerateMessageByUser "secops-reviewer@example.com" `
   -Comments "Temporary rule for OWA zero-day. Review daily. Remove after patch." `
   -Mode AuditAndNotify   # start in audit mode, then switch to Enforce
 ```

@@ -32,7 +32,7 @@ The capabilities unlocked by `pidfd_open()` extend beyond just avoiding race con
 1.  **Race-Free Process Signalling:** Send signals to a specific process without fear of hitting the wrong target.
 2.  **Robust Process Monitoring:** Reliably wait for a specific process to exit using `poll()` or `epoll()` on its pidfd.
 3.  **Process Sandboxing Enhancements:** Combine pidfds with namespaces to further restrict interactions between processes.
-4.  **Secure `ptrace()`:** Attach a debugger or tracing tool to a process using its pidfd, ensuring you're always debugging the intended target.
+4.  **Borrowing File Descriptors:** Duplicate an open file descriptor from the target process with `pidfd_getfd()` (kernel 5.6 and newer), subject to a ptrace access check. `ptrace()` itself still takes a PID, not a pidfd.
 5.  **`clone3()` Integration:** The `clone3()` syscall (also introduced in kernel 5.3) can return a pidfd directly to the new child process, further streamlining secure process creation.
 
 ## A Hands-On Example: Reliable Process Monitoring
@@ -139,14 +139,14 @@ int main() {
 
 *   **`my_pidfd_open()`:** Since `pidfd_open()` is a raw syscall, we often need to call it via `syscall(SYS_pidfd_open, ...)` if our libc headers don't yet expose a wrapper.
 *   **`poll()` on pidfd:** The `POLLIN` event on a pidfd indicates that the process it refers to has terminated. This is incredibly powerful for asynchronous, event-driven process management.
-*   **Still Need to `waitpid()`/`waitid()`:** While `pidfd_open()` tells you *when* a process exits, you still need to call `waitpid()` or `waitid()` on the original PID to reap the zombie process and retrieve its exit status. The crucial difference is that with `pidfd_open()`, you know *exactly which process* has exited, eliminating the race condition before calling `waitpid()`.
+*   **Still Need to `waitpid()`/`waitid()`:** While `pidfd_open()` tells you *when* a process exits, you still need to reap the zombie process and retrieve its exit status, either with `waitpid()` on the original PID or, since Linux 5.4, with `waitid(P_PIDFD, pidfd, ...)` on the pidfd itself. The crucial difference is that with `pidfd_open()`, you know *exactly which process* has exited, eliminating the race condition before calling `waitpid()`.
 
 ## Considerations and Best Practices
 
 *   **Kernel Version:** `pidfd_open()` requires Linux kernel 5.3 or newer. Always check for kernel version compatibility in production systems.
-*   **Error Handling:** As with any system call, robust error handling is crucial. `pidfd_open()` can fail if the PID doesn't exist, if permissions are insufficient, or due to other system errors.
+*   **Error Handling:** As with any system call, robust error handling is crucial. `pidfd_open()` can fail if the PID doesn't exist, if the PID or flags are invalid, or if you hit a file descriptor limit.
 *   **Resource Management:** Pidfds are file descriptors. Remember to `close()` them when they are no longer needed to prevent FD leaks.
-*   **Permissions:** You can only open a pidfd for processes you have permission to observe (typically, your own processes or processes in the same user namespace). The `CAP_SYS_PTRACE` capability allows opening pidfds for arbitrary processes.
+*   **Permissions:** `pidfd_open()` itself does no permission check: you can open a pidfd for any process visible in your PID namespace, whoever owns it. The checks come when you use it. `pidfd_send_signal()` applies the usual signal permission rules, and `pidfd_getfd()` requires ptrace access to the target. Don't treat holding a pidfd as proof of authority over a process.
 
 ## Conclusion
 

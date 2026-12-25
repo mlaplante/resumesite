@@ -117,8 +117,9 @@ def probe(host: str, port: int) -> tuple[str, int, str]:
                 with ctx.wrap_socket(sock, server_hostname=host) as tls:
                     cert = tls.getpeercert(binary_form=True)
                     return host, port, f"OPEN (TLS, cert {len(cert)} bytes)"
-            except ssl.SSLError:
-                return host, port, "OPEN (non-TLS)"
+            except OSError:  # includes ssl.SSLError, timeouts and resets
+                # The TCP connect worked, so the port is open even if TLS failed
+                return host, port, "OPEN (no TLS handshake)"
     except (socket.timeout, ConnectionRefusedError, OSError):
         return host, port, "closed/filtered"
 

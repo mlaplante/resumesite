@@ -75,7 +75,7 @@ libc = "0.2"
 
 ### Mapping Guest Memory
 
-A guest needs physical memory. We allocate guest physical address zero (`0x0000_0000`) by allocating standard anonymous memory in our host space using `mmap`, then registering it with the guest kernel context.
+A guest needs physical memory. We back guest physical memory starting at address `0x1000` by allocating standard anonymous memory in our host space using `mmap`, then registering it with KVM.
 
 Here is the guest memory allocation and region assignment logic:
 
@@ -172,16 +172,13 @@ pub fn initialize_vcpu_registers(vcpu: &VcpuFd) {
 Now let's craft a guest binary payload using raw machine code bytes. Our payload will perform basic arithmetic, send bytes to an I/O port (`0x3F8`, standard COM1 serial), and halt the CPU.
 
 ```
+mov dx, 0x3f8
 mov al, 'H'
-out 0x3f8, al
-mov al, 'e'
-out 0x3f8, al
-mov al, 'l'
-out 0x3f8, al
-mov al, 'l'
-out 0x3f8, al
-mov al, 'o'
-out 0x3f8, al
+out dx, al
+mov al, 'i'
+out dx, al
+mov al, 0x0a
+out dx, al
 hlt
 ```
 
@@ -189,13 +186,14 @@ Let's convert this machine code into Rust byte slices and write it directly into
 
 ```rust
 pub fn load_guest_code(memory: &GuestMemory) {
-    let code: [u8; 16] = [
+    let code: [u8; 13] = [
+        0xba, 0xf8, 0x03,        // mov dx, 0x3f8
         0xb0, b'H',              // mov al, 'H'
-        0xe7, 0x3f,              // out 0x3f, al (truncates port mapping in real mode)
+        0xee,                    // out dx, al
         0xb0, b'i',              // mov al, 'i'
-        0xe7, 0x3f,              // out 0x3f, al
+        0xee,                    // out dx, al
         0xb0, b'\n',             // mov al, '\n'
-        0xe7, 0x3f,              // out 0x3f, al
+        0xee,                    // out dx, al
         0xf4,                    // hlt
     ];
 
@@ -216,13 +214,13 @@ Here is the event handling loop that traps hypervisor exits:
 ```rust
 use kvm_ioctls::VcpuExit;
 
-pub fn run_hypervisor_loop(vcpu: &VcpuFd, memory: &GuestMemory) {
+pub fn run_hypervisor_loop(vcpu: &mut VcpuFd) {
     loop {
         // Yield control to hardware execution via KVM
         match vcpu.run().expect("VCPU execution failure") {
             VcpuExit::IoOut(port, data) => {
                 // Intercept OUT instruction execution
-                if port == 0x3f {
+                if port == 0x3f8 {
                     for byte in data {
                         print!("{}", *byte as char);
                     }
@@ -237,7 +235,7 @@ pub fn run_hypervisor_loop(vcpu: &VcpuFd, memory: &GuestMemory) {
                 println!("\n[Host Trap] Execution complete: Guest triggered HLT instruction.");
                 break;
             }
-            VcpuExit::FailEntry(reason) => {
+            VcpuExit::FailEntry(reason, _cpu) => {
                 eprintln!("[Host Trap] Hard Fail Entry: 0x{:x}", reason);
                 break;
             }
@@ -279,14 +277,14 @@ fn main() {
     load_guest_code(&guest_mem);
 
     // 5. virtual CPU (vCPU 0)
-    let vcpu = vm.create_vcpu(0).expect("Failed to instantiate vCPU 0.");
+    let mut vcpu = vm.create_vcpu(0).expect("Failed to instantiate vCPU 0.");
 
     // 6. Setup Initial Execution State
     initialize_vcpu_registers(&vcpu);
 
     // 7. Hand control over to guest execution loop
     println!("Entering Guest Physical Address Execution...\n--- Guest Output ---");
-    run_hypervisor_loop(&vcpu, &guest_mem);
+    run_hypervisor_loop(&mut vcpu);
     println!("--- End Guest Output ---");
 }
 ```
@@ -307,6 +305,7 @@ Initializing Custom Rust x86-64 Hypervisor...
 Entering Guest Physical Address Execution...
 --- Guest Output ---
 Hi
+
 [Host Trap] Execution complete: Guest triggered HLT instruction.
 --- End Guest Output ---
 ```

@@ -266,6 +266,7 @@ Many CAs never had auditing enabled. Turn it on now so future requests get logge
 
 ```powershell
 certutil -setreg CA\AuditFilter 127
+certutil -setreg policy\EditFlags +EDITF_AUDITCERTTEMPLATELOAD   # required for 4899/4900
 auditpol /set /subcategory:"Certification Services" /success:enable /failure:enable
 Restart-Service certsvc
 ```
@@ -277,7 +278,7 @@ Key events on the CA:
 | 4886 | Certificate request received |
 | 4887 | Certificate request approved and issued |
 | 4888 | Request denied |
-| 4899 / 4900 | Template or template security updated |
+| 4899 / 4900 | Template or template security updated. Logged at the next enrollment attempt, and only with `EDITF_AUDITCERTTEMPLATELOAD` set |
 
 ### Query the CA Database Directly
 
@@ -349,7 +350,7 @@ If you run Defender for Identity, review its alerts for suspicious certificate u
 
 An attacker who reached domain admin may have modified your PKI so they can come back later. Check for:
 
-- **4899 / 4900 events** and directory change auditing (4662/5136) on objects under `CN=Certificate Templates`. Look for new templates, ACL changes, or EKU and flag changes.
+- **4899 / 4900 events** (only there if the template audit flag was already on) and directory change auditing (4662/5136) on objects under `CN=Certificate Templates`. Look for new templates, ACL changes, or EKU and flag changes.
 - **Changes to CA permissions**, such as new CA managers or officers.
 - **CA backup activity or private key access** on the CA server. A stolen CA private key ("golden certificate") lets an attacker forge certificates offline, and no hunt in the CA database will ever show them.
 
@@ -384,7 +385,7 @@ If you only do the minimum this week, do this:
 - [ ] Hunt 4768 for certificate-based TGTs on privileged and DC accounts.
 - [ ] Write the "rogue certificate found" runbook before you need it.
 
-This attack chain was simple. It started with a chat message, used legitimate remote tooling, and finished with a certificate template that should have been fixed years ago. Every step can be defended with configuration and visibility you already have. The thing that tends to go wrong is that AD CS has no clear owner, and nobody looks at it until an incident forces the issue.
+This attack chain was simple. It started with a chat message, used legitimate remote tooling, and finished with AD CS weaknesses (a vulnerable template in one intrusion, web enrollment open to NTLM relay in the other) that should have been fixed years ago. Every step can be defended with configuration and visibility you already have. The thing that tends to go wrong is that AD CS has no clear owner, and nobody looks at it until an incident forces the issue.
 
 ## Sources
 

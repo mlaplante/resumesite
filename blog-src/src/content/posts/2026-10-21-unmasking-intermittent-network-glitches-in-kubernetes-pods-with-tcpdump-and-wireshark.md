@@ -62,10 +62,11 @@ spec:
         image: my-app-image:latest
         # ... other app container configuration ...
       - name: tcpdump-sidecar
-        image: docker.io/alpine/tcpdump:latest # Use a lightweight tcpdump image
-        command: ["sh", "-c", "tcpdump -i any -w /tmp/capture.pcap -s 0 port 8080 or port 5432"] # Adjust ports as needed
+        image: docker.io/nicolaka/netshoot:v0.16 # Alpine-based troubleshooting image that includes tcpdump
+        command: ["sh", "-c", "tcpdump -U -i any -w /tmp/capture.pcap -s 0 port 8080 or port 5432"] # Adjust ports as needed
         securityContext:
-          privileged: true # Required for tcpdump to access network interfaces
+          capabilities:
+            add: ["NET_RAW"] # All tcpdump needs to open a capture socket
         volumeMounts:
         - name: capture-volume
           mountPath: /tmp
@@ -76,13 +77,14 @@ spec:
 
 **Explanation:**
 
-*   `image: docker.io/alpine/tcpdump:latest`: A minimal image containing `tcpdump`.
-*   `command: ["sh", "-c", "tcpdump -i any -w /tmp/capture.pcap -s 0 port 8080 or port 5432"]`:
+*   `image: docker.io/nicolaka/netshoot:v0.16`: A widely used network troubleshooting image that includes `tcpdump`.
+*   `command: ["sh", "-c", "tcpdump -U -i any -w /tmp/capture.pcap -s 0 port 8080 or port 5432"]`:
+    *   `-U`: Write each packet to the file as it arrives. Without it, output is buffered and a copy taken mid-capture can miss the latest packets.
     *   `-i any`: Capture on all interfaces. This is crucial in a pod, as the specific `eth0` might not be the only interface.
     *   `-w /tmp/capture.pcap`: Write output to a PCAP file. This is critical for later `Wireshark` analysis.
     *   `-s 0`: Capture full packet length (snaplen 0).
     *   `port 8080 or port 5432`: A BPF filter to only capture traffic on specific ports, reducing file size. Adjust this to your application's communication ports.
-*   `securityContext: privileged: true`: This is often necessary for `tcpdump` to access the network interfaces within the pod's network namespace. Be mindful of security implications in production; consider using a more granular `CAP_NET_RAW` capability if your CNI supports it and you have a custom `tcpdump` image.
+*   `securityContext` with `NET_RAW`: `tcpdump` needs the `CAP_NET_RAW` capability to capture traffic within the pod's network namespace. It does not need `privileged: true`, which would give the sidecar far broader access to the node.
 *   `volumeMounts` and `volumes`: An `emptyDir` volume allows the sidecar to write the PCAP file, which can then be retrieved.
 
 After the issue occurs, you can retrieve the PCAP file:
@@ -114,10 +116,11 @@ spec:
       hostNetwork: true # CRITICAL: Allows tcpdump to see host network interfaces
       containers:
       - name: tcpdump-capture
-        image: docker.io/alpine/tcpdump:latest
-        command: ["sh", "-c", "tcpdump -i any -w /host/tmp/capture-$(hostname).pcap -s 0 host <pod-ip> and port 8080"]
+        image: docker.io/nicolaka/netshoot:v0.16
+        command: ["sh", "-c", "tcpdump -U -i any -w /host/tmp/capture-$(hostname)-$(date +%s).pcap -s 0 host <pod-ip> and port 8080"]
         securityContext:
-          privileged: true # Required for host network access and interface capture
+          capabilities:
+            add: ["NET_RAW"] # hostNetwork gives access to the interfaces; NET_RAW allows the capture
         volumeMounts:
         - name: host-tmp
           mountPath: /host/tmp
@@ -130,12 +133,13 @@ spec:
 **Explanation:**
 
 *   `hostNetwork: true`: This makes the pod use the host's network namespace, allowing `tcpdump` to see all host interfaces (e.g., `eth0`, `cni0`, `flannel.1`).
-*   `command: ["sh", "-c", "tcpdump -i any -w /host/tmp/capture-$(hostname).pcap -s 0 host <pod-ip> and port 8080"]`:
+*   `command: ["sh", "-c", "tcpdump -U -i any -w /host/tmp/capture-$(hostname)-$(date +%s).pcap -s 0 host <pod-ip> and port 8080"]`:
     *   `host <pod-ip>`: Filter traffic specifically to/from the IP address of your problematic pod. This is crucial to avoid capturing *all* host traffic.
     *   `$(hostname)`: Embeds the node's hostname into the filename, useful when collecting from multiple nodes.
+    *   `$(date +%s)`: Adds a start time, so a restarted container writes a new file instead of overwriting the previous capture.
 *   `volumeMounts` and `hostPath`: Mounts a directory from the host so the PCAP files are written to the host filesystem, making them retrievable even if the DaemonSet pod restarts.
 
-After capturing, you'd SSH into the specific node and retrieve `/tmp/capture-<node-hostname>.pcap`.
+After capturing, you'd SSH into the specific node and retrieve `/tmp/capture-<node-hostname>-<timestamp>.pcap`.
 
 **Important Considerations for `tcpdump`:**
 
@@ -185,7 +189,7 @@ Let's say your `frontend` pod (IP `10.42.1.5`) occasionally fails to connect to 
 
 1.  **Capture:** Deploy the `tcpdump` sidecar on the `frontend` pod:
     ```bash
-    tcpdump -i any -w /tmp/capture.pcap -s 0 host 10.42.1.10 and port 8080
+    tcpdump -U -i any -w /tmp/capture.pcap -s 0 host 10.42.1.10 and port 8080
     ```
 2.  **Trigger Issue:** Exercise your application until the intermittent failure occurs.
 3.  **Retrieve PCAP:** `kubectl cp frontend-pod-xyz:/tmp/capture.pcap ./frontend_capture.pcap -c tcpdump-sidecar`

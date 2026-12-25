@@ -39,6 +39,7 @@ Let's start with a simplified echo proxy to illustrate the `epoll` mechanics. Ou
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <sys/epoll.h>
@@ -99,6 +100,7 @@ int main(int argc, char *argv[]) {
         }
 
         for (int i = 0; i < num_events; i++) {
+            int current_sock = events[i].data.fd;
             if (events[i].data.fd == listen_sock) {
                 // New incoming connection
                 while (1) { // Accept all pending connections (ET needs this)
@@ -134,7 +136,6 @@ int main(int argc, char *argv[]) {
                 }
             } else {
                 // Data from an existing client connection
-                int current_sock = events[i].data.fd;
                 if (events[i].events & EPOLLIN) {
                     // Data available to read
                     ssize_t bytes_read;
@@ -142,14 +143,15 @@ int main(int argc, char *argv[]) {
                         // Echo data back to the client
                         ssize_t bytes_written = 0;
                         while (bytes_written < bytes_read) {
-                            ssize_t res = write(current_sock, buffer + bytes_written, bytes_read - bytes_written);
+                            // MSG_NOSIGNAL: a closed peer returns EPIPE instead of killing us with SIGPIPE
+                            ssize_t res = send(current_sock, buffer + bytes_written, bytes_read - bytes_written, MSG_NOSIGNAL);
                             if (res == -1) {
                                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
                                     // Client write buffer full, re-add for EPOLLOUT
                                     event.events = EPOLLIN | EPOLLOUT | EPOLLET;
                                     event.data.fd = current_sock;
                                     epoll_ctl(epoll_fd, EPOLL_CTL_MOD, current_sock, &event);
-                                    goto next_event_loop_iter; // Re-evaluate this socket later
+                                    goto next_event_loop_iter; // Unsent bytes are dropped here; a real proxy must buffer them
                                 } else {
                                     perror("write");
                                     goto close_client_socket;
@@ -204,7 +206,7 @@ int main(int argc, char *argv[]) {
 ### Key Takeaways from the Echo Proxy:
 
 *   **`SOCK_NONBLOCK`**: Crucial for all sockets managed by `epoll`. This ensures `accept`, `read`, and `write` operations don't block the entire process, allowing `epoll_wait` to manage multiple connections.
-*   **`EPOLLET` (Edge-Triggered)**: This is the default and generally preferred mode for high-performance `epoll` usage. It means `epoll_wait` will *only* notify you when a *change* occurs (e.g., data *becomes* available). If you don't read all the data in one go, `epoll_wait` won't notify you again until *new* data arrives. This requires you to loop `read()` until it returns `EAGAIN` or `EWOULDBLOCK` to ensure all pending data is processed.
+*   **`EPOLLET` (Edge-Triggered)**: This is an opt-in mode often used for high-performance `epoll` code; without the flag, `epoll` is level-triggered. It means `epoll_wait` will *only* notify you when a *change* occurs (e.g., data *becomes* available). If you don't read all the data in one go, `epoll_wait` won't notify you again until *new* data arrives. This requires you to loop `read()` until it returns `EAGAIN` or `EWOULDBLOCK` to ensure all pending data is processed.
 *   **Error Handling**: Pay close attention to `EAGAIN` and `EWOULDBLOCK` for non-blocking operations. These are not errors but indications that the operation would block, and you should try again later (when `epoll` notifies you).
 *   **`EPOLLHUP`/`EPOLLERR`**: Always check for these events to detect client disconnections or errors gracefully.
 

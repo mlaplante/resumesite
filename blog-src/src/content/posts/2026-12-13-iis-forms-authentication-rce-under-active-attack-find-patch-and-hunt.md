@@ -173,7 +173,7 @@ Invoke-Command -ComputerName $servers -ScriptBlock {
 
 Two caveats:
 
-- `Get-HotFix` doesn't always reflect cumulative or servicing stack updates cleanly. If results look wrong, check the OS build number (`[System.Environment]::OSVersion.Version` or `Get-ComputerInfo`) against the build the advisory lists as fixed.
+- `Get-HotFix` doesn't always reflect cumulative or servicing stack updates cleanly. If results look wrong, check the full OS build, including the revision, against the build the advisory lists as fixed. Read `CurrentBuild` and `UBR` from `HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion`. `[System.Environment]::OSVersion.Version` reports the revision as 0, so it can't tell a patched host from an unpatched one.
 - **"Installed, pending reboot" counts as not patched.** The vulnerable binaries stay loaded until the reboot.
 
 ### Order of operations for web farms
@@ -263,7 +263,7 @@ $patterns = @(
     '%2e', '%2f', '%5c', '%25', '%00', '%20/',   # encoded dot, slashes, double-encode, null, space
     '::\$DATA', '~\d',                           # ADS, 8.3 short names
     '\.\./', '\.\.\\',                           # traversal
-    '/\./', '\./?$', '\.\s*/',                   # trailing-dot segments
+    '/\./', '\./?\?', '\.\s*/',                   # trailing-dot segments
     '//'                                          # redundant separators in the stem
 ) -join '|'
 
@@ -321,7 +321,7 @@ DeviceProcessEvents
 | order by Timestamp desc
 ```
 
-**Sysmon / Windows Event Logs (if you're not on Defender):** look for Sysmon Event ID 1, or Security Event 4688 with command-line auditing enabled, where `ParentImage` ends in `\w3wp.exe`. A minimal Sysmon include rule:
+**Sysmon / Windows Event Logs (if you're not on Defender):** look for Sysmon Event ID 1, or Security Event 4688 with command-line auditing enabled, where the parent process (`ParentImage` in Sysmon, `ParentProcessName` in 4688) ends in `\w3wp.exe`. A minimal Sysmon include rule:
 
 ```xml
 <RuleGroup name="IIS child processes" groupRelation="or">

@@ -5,10 +5,10 @@ category: "thought-leadership"
 tags: ["f5", "big-ip", "vulnerability-management", "incident-response", "threat-hunting"]
 # series: ""      # optional: set the same value on every part of a multi-part series
 # seriesOrder: 1   # this post's position within that series
-excerpt: "On Wednesday, December 10, 2026, F5 disclosed two vulnerabilities that are already being exploited. They affect BIG-IP Access Policy Manager (APM), F5..."
+excerpt: "On Wednesday, December 9, 2026, F5 disclosed two vulnerabilities that are already being exploited. They affect BIG-IP Access Policy Manager (APM), F5..."
 ---
 
-On Wednesday, December 10, 2026, F5 disclosed two vulnerabilities that are **already being exploited**. They affect BIG-IP Access Policy Manager (APM), F5 AI Guardrails, and F5 AI Red Team. One is described as a critical remote code execution flaw in BIG-IP. When a vendor says "actively exploited" on the same day it publishes an advisory, your patch window has already closed. You are now running an incident response process that happens to include a patch step.
+On Wednesday, December 9, 2026, F5 disclosed two vulnerabilities that are **already being exploited**. They affect BIG-IP Access Policy Manager (APM), F5 AI Guardrails, and F5 AI Red Team. One is described as a critical remote code execution flaw in BIG-IP. When a vendor says "actively exploited" on the same day it publishes an advisory, your patch window has already closed. You are now running an incident response process that happens to include a patch step.
 
 I've run this playbook for BIG-IP more times than I'd like. The appliance sits at the edge, terminates TLS, brokers authentication, and often has a management plane that someone exposed "temporarily" in 2019. That combination makes it a favorite target. This post walks through how I'd handle this one: find every instance, patch in the right order, and hunt on the assumption that exposed boxes were touched.
 
@@ -143,10 +143,10 @@ If you'd rather do it by hand on a single box:
 tmsh show sys version
 tmsh list sys provision apm level
 tmsh list apm profile access one-line   # which access profiles exist
-tmsh list ltm virtual one-line | grep -i access   # which VIPs actually use them
+tmsh list ltm virtual one-line | grep -F '<access-profile-name>'   # which VIPs use it; repeat for each profile above
 ```
 
-That last command matters. APM being provisioned doesn't mean it's exposed. A virtual server with an access profile attached and a public destination address is where your risk actually is.
+That last command matters. It searches by profile name because a virtual server's config doesn't show the profile type. Both list commands cover only the current folder, so if you use other partitions, run them recursively from the root, for example `tmsh -q -c "cd /; list ltm virtual recursive one-line"`. APM being provisioned doesn't mean it's exposed. A virtual server with an access profile attached and a public destination address is where your risk actually is.
 
 ### AI Guardrails and AI Red Team: check the configuration flag
 
@@ -227,7 +227,10 @@ BIG-IP's volume-based upgrades are your friend. Install to a spare boot location
 # Upload the fixed image (and its .md5) to /shared/images first, then verify:
 md5sum -c /shared/images/<fixed-image>.iso.md5
 
+# Full release image:
 tmsh install sys software image <fixed-image>.iso volume HD1.2 create-volume
+# Or, if F5's fix is a Hotfix-BIGIP-*.iso file:
+tmsh install sys software hotfix <hotfix-file>.iso volume HD1.2 create-volume
 tmsh show sys software status    # wait for "complete"
 
 # For HA pairs: patch the STANDBY first
@@ -297,7 +300,7 @@ ls -la /root/.ssh/ /home/*/.ssh/ 2>/dev/null
 cat /root/.ssh/authorized_keys
 
 # iRules: diff against your known-good config in source control
-tmsh list ltm rule > /shared/tmp/irules-now.txt
+tmsh -q -c "cd /; list ltm rule recursive" > /shared/tmp/irules-now.txt
 ```
 
 The iRule diff is the one I'd prioritize. A malicious iRule on a VIP can silently harvest credentials from every login, and it survives a software upgrade because it's *configuration*. Patching does not remove it. If you don't keep BIG-IP config in version control, compare against your oldest UCS backup you trust.
@@ -326,10 +329,10 @@ A BIG-IP should not be initiating outbound connections to random internet hosts.
 If APM logs ship to your SIEM, run the hunt across the whole fleet at once. A Splunk-flavored example:
 
 ```spl
-index=network sourcetype=f5:bigip:apm "New session from client IP"
+index=network sourcetype=f5:bigip:apm:syslog earliest=-60d "New session from client IP"
 | rex "client IP (?<src_ip>\d+\.\d+\.\d+\.\d+)"
 | stats count dc(host) as bigips earliest(_time) as first latest(_time) as last by src_ip
-| where first > relative_time(now(), "-14d")
+| where first > relative_time(now(), "-14d") AND bigips > 1
 | sort - count
 ```
 

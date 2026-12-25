@@ -170,7 +170,7 @@ done
 
 # yarn.lock
 find "$ROOT" -name yarn.lock -not -path '*/node_modules/*' | while read -r f; do
-  awk '/^"?vite@/{flag=1; next} flag && /^\s+version/{gsub(/"/,"",$2); print FILENAME"\t"$2; flag=0}' "$f"
+  awk '/^"?vite@/{flag=1; next} flag && /^[[:space:]]+version/{gsub(/"/,"",$2); print FILENAME"\t"$2; flag=0}' "$f"
 done
 ```
 
@@ -202,7 +202,7 @@ pnpm up vite@<FIXED_VERSION_FROM_ADVISORY> -r
 }
 ```
 
-For pnpm, the equivalent is `pnpm.overrides`. For yarn, it's `resolutions`. Overrides are blunt instruments, so run your build and test suite afterward. A framework that depends on a specific Vite minor version can break in surprising ways.
+For pnpm, the equivalent is `overrides` in `pnpm-workspace.yaml`; pnpm 11 and later no longer read the `pnpm` field in `package.json`. For yarn, it's `resolutions`. If `vite` is also a direct dependency, npm fails with `EOVERRIDE` unless the override matches that spec exactly, so set the override to `"$vite"` instead. Overrides are blunt instruments, so run your build and test suite afterward. A framework that depends on a specific Vite minor version can break in surprising ways.
 
 **Patching updates the repo, not the developer's machine.** A developer who has had `npm run dev` running in a terminal since Tuesday is still running the vulnerable version. After merging the bump, tell people to kill and restart their dev servers, and verify with the osquery query from Step 1.
 
@@ -227,8 +227,8 @@ export default defineConfig({
     fs: {
       // Only serve files inside the workspace root
       strict: true,
-      // Explicitly deny sensitive files even if they live in the workspace
-      deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/id_*'],
+      // Setting this replaces Vite's default list, so keep the defaults and add to them
+      deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**', '**/id_*'],
     },
 
     // Don't reflect arbitrary origins

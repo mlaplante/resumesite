@@ -17,7 +17,7 @@ Researchers at Guardio named the campaign SoftSeal. Here is what has been report
 - The campaign **started in October 2026**.
 - It is estimated to have sent **tens of millions** of messages.
 
-That's the confirmed scope. The exact mechanics of the Microsoft 365 abuse (which feature, which header path, and whether and how Microsoft has fixed it) should be checked against Guardio's technical write-up and Microsoft's own guidance. I'm not going to guess at a CVE number or a patch timeline.
+That's the confirmed scope. One detail decides how you hunt for it: the forged mail carried the brand's **exact domain** in both `From:` and `Return-Path`, and it passed SPF and DMARC. [Guardio's write-up](https://guard.io/labs/softseal---microsoft-365-flaw-let-attackers-forge-emails-from-major-brands) explains the header path, and lists December 6 as the date Microsoft deployed its fix, under advisory ADV260002.
 
 You don't need every detail of the exploit to defend against this class of attack. In this post I'll cover why "authenticated" and "legitimate" are different things, then give you hunting queries, a header triage script, and the configuration changes I'd make this week.
 
@@ -49,7 +49,7 @@ If you run Defender for Office 365, the `EmailEvents`, `EmailUrlInfo`, and `UrlC
 
 ### Query 1: Brand display names from non-brand domains
 
-This is the highest-yield query. It finds messages where the display name claims a brand from the SoftSeal list (plus a few perennial favorites) but the `From:` domain isn't that brand's.
+This query finds messages where the display name claims a brand from the SoftSeal list (plus a few perennial favorites) but the `From:` domain isn't that brand's. It catches ordinary brand spoofing. It does **not** catch SoftSeal itself, because that mail used the brand's real domain and the domain filter removes it. For SoftSeal, check message headers for Guardio's signature: `FromEntityHeader: HybridOnPrem` together with an `X-OriginatorOrg` tenant that has nothing to do with the brand.
 
 ```kql
 let BrandNames = dynamic([
@@ -126,7 +126,7 @@ EmailEvents
 
 ### Query 4: Who actually clicked
 
-Detection is only half the job. Scope the exposure by joining suspicious messages to Safe Links click telemetry:
+Detection is only half the job. Scope the exposure by joining suspicious messages to Safe Links click telemetry. Like Query 1, this skips mail that used a brand's exact domain, so for SoftSeal messages replace `Suspect` with the `NetworkMessageId` values you confirmed from headers:
 
 ```kql
 let Suspect = EmailEvents
@@ -203,6 +203,13 @@ def main(path: str) -> None:
             and verdicts.get("dmarc") == "pass":
         findings.append("Anonymous submission but DMARC pass - inspect the path manually")
 
+    # 5. SoftSeal: aligned brand domain, relayed through an unrelated tenant's connector.
+    #    Real hybrid tenants also show HybridOnPrem, so compare the tenant with From.
+    if any(k.lower().endswith("fromentityheader") and "hybridonprem" in str(v).lower()
+           for k, v in msg.items()):
+        findings.append(f"HybridOnPrem relay via tenant '{msg.get('X-OriginatorOrg', 'unknown')}' "
+                        f"- check it really belongs to {from_dom}")
+
     print(f"From        : {display} <{from_addr}>")
     print(f"Return-Path : {rp_dom}")
     print(f"DKIM d=     : {', '.join(dkim_domains) or 'none'}")
@@ -239,10 +246,10 @@ Domain impersonation protection catches lookalike domains. It won't catch every 
 
 ### 2. Transport rule: brand display name from outside the brand
 
-This is a blunt control, and blunt is the right tool when a campaign is running at tens of millions of messages. It works on the raw `From` header, so it sees the display name:
+This is a blunt control for brand names on unaffiliated domains. It works on the raw `From` header, so it sees the display name. It would not have stopped SoftSeal, because the exception list lets through the exact brand domains that campaign forged:
 
 ```powershell
-New-TransportRule -Name "SoftSeal - Brand display name from unaffiliated sender" `
+New-TransportRule -Name "Brand display name from unaffiliated sender" `
     -FromScope NotInOrganization `
     -HeaderMatchesMessageHeader "From" `
     -HeaderMatchesPatterns '(?i)"?[^"<]*(github|cisco|accenture|hilton|american airlines|\bubs\b)[^"<]*"?\s*<' `
@@ -286,7 +293,7 @@ What you want to see:
 Once your hunting queries have produced a list of indicators (sender addresses, subjects, envelope domains), remove the messages from mailboxes:
 
 ```powershell
-Connect-IPPSSession
+Connect-IPPSSession -EnableSearchOnlySession   # needs ExchangeOnlineManagement 3.9.0 or later
 
 $query = '(From:"github-security@example-bad.onmicrosoft.com" OR Subject:"Action required: verify your GitHub session") AND Received>=2026-10-01'
 
@@ -310,7 +317,7 @@ For every user identified in Query 4:
 
 ## Key Takeaways
 
-- **Authentication is not attribution.** SPF, DKIM, and DMARC tell you who authorized a message, not who it claims to be in the display name. SoftSeal was effective because it exploited that gap at scale through infrastructure people trust.
+- **Authentication is not attribution.** SPF, DKIM, and DMARC tell you who authorized a message, not who it claims to be in the display name. SoftSeal went further: it got Microsoft's own infrastructure to vouch for the brand's real domain, so even the authenticated domain was false.
 - **Hunt on contradictions.** A brand display name with an unaffiliated or default-tenant domain is a strong signal, whatever the auth verdict says.
 - **Layer your controls.** Use impersonation protection, display-name transport rules, and closed unauthenticated inbound paths. Each one catches something the others miss.
 - **Measure exposure through clicks.** Run your containment workflow against `UrlClickEvents`, not against delivery counts.

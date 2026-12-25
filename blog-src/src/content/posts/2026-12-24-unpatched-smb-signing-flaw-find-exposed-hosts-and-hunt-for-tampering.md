@@ -53,11 +53,11 @@ To see what is actually being negotiated, look at live sessions on a file server
 
 ```powershell
 Get-SmbSession |
-  Select-Object ClientComputerName, ClientUserName, Dialect, Signed, Encrypted, NumOpens |
+  Select-Object ClientComputerName, ClientUserName, Dialect, NumOpens |
   Sort-Object NumOpens -Descending
 ```
 
-Run `Get-SmbConnection` on clients for the same view from the other side. Sessions showing `Signed: True` and `Encrypted: False` are the ones whose integrity depends entirely on signing. Those are your priority.
+That shows who is connected and with which dialect, but not whether the session is signed or encrypted. For that, run `Get-SmbConnection | Select-Object ServerName, ShareName, Dialect, Signed, Encrypted` on the clients. Connections showing `Signed: True` and `Encrypted: False` are the ones whose integrity depends entirely on signing. Those are your priority.
 
 ## Step 2: Identify AES-GMAC negotiation on the wire
 
@@ -75,7 +75,7 @@ If you have a packet capture at a file server, a SPAN port, or a sensor on a bra
 # Context type 8 = SMB2_SIGNING_CAPABILITIES
 tshark -r smb-capture.pcapng \
   -Y "smb2.cmd == 0 && smb2.negotiate_context.type == 8" \
-  -T fields -e ip.src -e ip.dst -e smb2.negotiate_context.type -e smb2.negotiate_context.data
+  -T fields -e ip.src -e ip.dst -e smb2.flags.response -e smb2.negotiate_context.signing_id
 ```
 
 Field names vary by Wireshark version, so run one packet through `-V` first and adjust. The goal is a list of client/server pairs and the signing algorithm each side offers or selects. The server's negotiate response tells you which algorithm won.
@@ -106,11 +106,11 @@ Set-SmbShare -Name "Finance" -EncryptData $true -Force
 # Server-wide, once you've validated clients
 Set-SmbServerConfiguration -EncryptData $true -Force
 
-# Optionally refuse clients that can't encrypt
+# Refusing clients that can't encrypt is already the default; this restores it if it was turned off
 Set-SmbServerConfiguration -RejectUnencryptedAccess $true -Force
 ```
 
-Roll this out per share, starting with sensitive ones. Older clients and some third-party appliances won't negotiate encryption, and `RejectUnencryptedAccess` will lock them out.
+Roll this out per share, starting with sensitive ones. Older clients and some third-party appliances won't negotiate encryption, and `RejectUnencryptedAccess`, which is on by default, will lock them out as soon as you enable encryption.
 
 ### Keep signing required
 
@@ -149,7 +149,8 @@ If you have file share auditing enabled (Event ID 5140 for share access, 5145 fo
 SecurityEvent
 | where EventID == 5145
 | where TimeGenerated > ago(7d)
-| where AccessMask has_any ("0x2", "0x10000")   // write data / delete (verify mask mapping for your env)
+// AccessMask is a sum of rights in hex; match any mask that includes write data (0x2) or delete (0x10000)
+| where AccessMask matches regex @"(?i)^0x[0-9a-f]*([2367abef]|[13579bdf][0-9a-f]{4})$"
 | summarize Ops = count(),
             Files = dcount(RelativeTargetName),
             Sources = make_set(IpAddress, 10)

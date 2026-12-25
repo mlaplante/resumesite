@@ -10,7 +10,7 @@ excerpt: "Cacti has a new zero-day, and there is no patch yet. Researchers have 
 
 Cacti has a new zero-day, and there is no patch yet.
 
-Researchers have published details and a proof-of-concept for an exploit chain tracked as **4HTTP2SHELL** (with a companion named **4HTTP2ROOT**). The chain moves from a fresh, unauthenticated HTTP session to command execution on the Cacti server in four HTTP requests, using **guest access** as the entry point. At the time of writing, it has no CVE identifier.
+Researchers have published details and a proof-of-concept for an exploit chain tracked as **4HTTP2SHELL** (first published as **4HTTP2ROOT**). The chain moves from a fresh, unauthenticated HTTP session to command execution on the Cacti server in four HTTP requests, using **guest access** as the entry point. At the time of writing, it has no CVE identifier.
 
 Cacti tends to be deployed once and then left alone. It polls SNMP across the network and stores device credentials. It often runs on a box with broad reach into management VLANs. In many shops, nobody has logged into the admin console since whoever installed it left the company. That makes it a high-value pivot point that few people are watching.
 
@@ -34,7 +34,7 @@ This post covers what I'd do over the next 48 hours, in order:
 - The exact affected version range. Check the Cacti project's security advisories and GitHub repository rather than assuming your version is safe.
 - A fixed release or official workaround.
 - The specific endpoints or parameters in the chain.
-- What "4HTTP2ROOT" achieves in practice. The name suggests escalation to root, but read the researcher's write-up and the vendor advisory to see what conditions it needs.
+- Whether the chain can reach root in practice. The earlier name, "4HTTP2ROOT", suggests it, but read the researcher's write-up and the vendor advisory to see what conditions it needs.
 
 I won't guess at the vulnerable code path. The defensive steps below are useful no matter which parameter turns out to be the culprit.
 
@@ -52,8 +52,8 @@ Cacti's login page is easy to recognize. A quick sweep with `nmap` and the `http
 # Sweep internal ranges for web servers and grab page titles
 nmap -p 80,443,8080,8443 --open \
   --script http-title \
-  -oG - 10.0.0.0/8 2>/dev/null \
-  | grep -i cacti
+  -oN - 10.0.0.0/8 2>/dev/null \
+  | awk '/^Nmap scan report for/ {h=$NF} /http-title:/ && tolower($0) ~ /cacti/ {print h, $0}'
 ```
 
 Default installs usually live under `/cacti/`, so also probe that path directly. Here's a small Python script that works through an inventory file:
@@ -159,7 +159,7 @@ FROM settings
 WHERE name IN ('guest_user', 'auth_method', 'user_template');
 
 -- Inspect user accounts and whether they're enabled
-SELECT id, username, enabled, realm, last_login
+SELECT id, username, enabled, realm, lastlogin
 FROM user_auth
 ORDER BY id;
 ```
@@ -196,24 +196,28 @@ Disabling guest access closes the entry point we know about. Restricting who can
 # /etc/apache2/conf-available/cacti.conf (path varies by distro)
 <Directory /usr/share/cacti>
     <RequireAny>
-        Require ip 10.20.30.0/24      # NOC / admin jump hosts
-        Require ip 192.168.100.10     # monitoring bastion
+        # NOC / admin jump hosts
+        Require ip 10.20.30.0/24
+        # monitoring bastion
+        Require ip 192.168.100.10
     </RequireAny>
 </Directory>
 ```
 
 ```bash
-apachectl configtest && systemctl reload apache2
+# Debian/Ubuntu: files in conf-available load only after a2enconf
+a2enconf cacti && apachectl configtest && systemctl reload apache2
 ```
 
 ### Nginx
 
 ```nginx
-location /cacti/ {
+# ^~ stops a general "location ~ \.php$" block from taking over PHP requests
+location ^~ /cacti/ {
     allow 10.20.30.0/24;
     allow 192.168.100.10;
     deny  all;
-    # existing php-fpm config follows
+    # nest your "location ~ \.php$" block with its php-fpm config here
 }
 ```
 
@@ -228,7 +232,7 @@ nft add rule inet cacti_guard input tcp dport '{ 80, 443 }' ip saddr '{ 10.20.30
 nft add rule inet cacti_guard input tcp dport '{ 80, 443 }' drop
 ```
 
-The poller doesn't need inbound HTTP. It makes outbound SNMP and script calls. Cutting off web access won't stop graphs from updating.
+On a single-server install, the poller doesn't need inbound HTTP. It makes outbound SNMP and script calls, so cutting off web access won't stop graphs from updating. If you run remote data collectors, they and the main server also talk over the web connection, so add their addresses to the allowlist.
 
 If an instance is internet-facing and has no business reason to be, take it off the internet today. If the business insists it must stay public, put it behind a VPN or an authenticating reverse proxy (SSO in front of the app) until a patch ships.
 
@@ -341,7 +345,7 @@ FROM settings
 WHERE name LIKE 'path\_%';
 
 -- Recently created or modified users
-SELECT id, username, enabled, realm, last_login, password_change
+SELECT id, username, enabled, realm, lastlogin, password_change
 FROM user_auth
 ORDER BY id DESC;
 ```
@@ -362,7 +366,7 @@ grep -rn 'poller.php' /etc/cron* /var/spool/cron 2>/dev/null
 systemctl list-units --all | grep -i cacti
 ```
 
-If `poller.php` runs as **root**, anything an attacker can get the poller to execute will run as root. Whatever 4HTTP2ROOT turns out to be, a root poller makes escalation much easier. Run it as a dedicated unprivileged user, or as the web server user, as the Cacti docs recommend:
+If `poller.php` runs as **root**, anything an attacker can get the poller to execute will run as root. Whatever privileges the chain gets on its own, a root poller makes escalation much easier. Run it as a dedicated unprivileged user, or as the web server user, as the Cacti docs recommend:
 
 ```cron
 # /etc/cron.d/cacti
@@ -401,7 +405,7 @@ If you confirm compromise:
 | P0 | Inventory all Cacti instances (internal + external) | Every instance has an owner and a version recorded |
 | P0 | Remove internet exposure | No Cacti UI reachable from the internet |
 | P0 | Set Guest User to "No User" and disable guest account | `curl` check shows login form; DB confirms |
-| P1 | Restrict UI to admin subnets (web server + host firewall) | Unauthorized source gets connection refused or 403 |
+| P1 | Restrict UI to admin subnets (web server + host firewall) | Unauthorized source gets a timeout or 403 |
 | P1 | Confirm the poller doesn't run as root | Cron/systemd shows unprivileged user |
 | P1 | Hunt: logs, process lineage, filesystem, DB | Findings documented per instance |
 | P2 | Add auditd/EDR rules for web-user exec | Alerts flowing to SIEM |

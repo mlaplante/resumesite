@@ -28,10 +28,13 @@ An asset inventory will miss some installs. Look for running PHP instead:
 # Running PHP processes on a host (php-fpm8.3, php-cgi, lsphp, frankenphp, ...)
 ps -eo pid,comm,args | grep -Ei 'php|lsphp|frankenphp' | grep -v grep
 
+# Apache mod_php runs inside apache2/httpd, so the line above won't show it
+apache2ctl -M 2>/dev/null | grep -i php   # RHEL family: httpd -M
+
 # Version as the web SAPI sees it, not the CLI (they can differ)
 curl -s -H 'Host: your.site' http://127.0.0.1/phpinfo-check.php | grep -m1 'PHP Version'
 
-# Container images in a registry or on a node
+# Container images already pulled to this node (check your registry separately)
 docker images --format '{{.Repository}}:{{.Tag}}' | grep -i php
 ```
 
@@ -39,7 +42,7 @@ The `phpinfo` probe is a deliberate, temporary file that you remove right after 
 
 ### If you can't patch today
 
-The interim guidance in circulation is to set `memory_limit = -1` so that applications can't override it, and to disable `session.upload_progress`. Several write-ups add that disabling upload progress alone is not enough, and recommend rejecting `multipart/form-data` at the edge for any app that doesn't take uploads. They also warn against using `RLIMIT_AS`/`RLIMIT_DATA` as a substitute, because those limits can reach the same vulnerable path.
+The interim guidance in circulation is to set `memory_limit = -1` so that applications can't override it, and to disable `session.upload_progress`. On PHP 8.5, also set `fatal_error_backtraces=0`, which [PHP's advisory](https://github.com/php/php-src/security/advisories/GHSA-6wmf-4rv5-p3rp) says removes the path used by the confirmed RCE. Restart every PHP worker afterward. Several write-ups add that disabling upload progress alone is not enough, and recommend rejecting `multipart/form-data` at the edge for any app that doesn't take uploads. They also warn against using `RLIMIT_AS`/`RLIMIT_DATA` as a substitute, because those limits can reach the same vulnerable path.
 
 For PHP-FPM, that means `php_admin_*` in **every** pool, because applications can override plain `php_value` settings:
 
@@ -47,6 +50,7 @@ For PHP-FPM, that means `php_admin_*` in **every** pool, because applications ca
 ; /etc/php/8.3/fpm/pool.d/www.conf (repeat in each pool)
 php_admin_value[memory_limit] = -1
 php_admin_flag[session.upload_progress.enabled] = off
+php_admin_flag[fatal_error_backtraces] = off   ; PHP 8.5 only
 php_admin_flag[file_uploads] = off   ; only if this app never accepts uploads
 ```
 
@@ -61,7 +65,7 @@ A third issue, CVE-2026-115560, was disclosed on October 23. PHP says it only af
 **What happened.** On October 21, Node.js released 26.12.1, 24.22.1, and 22.23.4, fixing ten CVEs. The headline is **CVE-2026-111497**, an out-of-bounds write in the bundled Brotli decoder. Malformed input can cause a crash, memory disclosure, or code execution in any application that decompresses attacker-controlled data with `node:zlib`. The other high-severity fixes are worth reading if your services connect to user-supplied addresses:
 
 - **CVE-2026-105482**: `dns.resolve*()` and `dns.reverse()` truncate hostnames at a NUL byte, so you can get records for a different name than the one you validated.
-- **CVE-2026-106069** and **CVE-2026-105483**: leading-zero and fullwidth-digit IPv4 spellings let a certificate that carries only a DNS SAN authenticate an IP endpoint.
+- **CVE-2026-106069** and **CVE-2026-105483**: unusual IPv4 spellings defeat the TLS hostname check. With a leading zero (106069), the certificate can be checked against a different IP address than the one you connected to. With fullwidth digits (105483), a certificate with no matching IP address SAN can authenticate an IP endpoint.
 
 Node 20 and older get nothing. If you're still on 20, this week is your forcing function.
 
@@ -73,8 +77,9 @@ More often than you'd expect. Third-party analyses point out two common paths. T
 # Explicit Brotli use in your code and dependencies
 grep -rnE 'createBrotliDecompress|brotliDecompress(Sync)?' --include='*.js' --include='*.ts' src/ node_modules/ | head
 
-# What's actually running, per process
-node -p 'process.version + " brotli=" + process.versions.brotli'
+# The Node on this PATH; repeat with each service's own node binary.
+# Go by the Node version. The fixed releases still report brotli 1.1.0 or 1.2.0.
+node -p 'process.version'
 ```
 
 If you package Node through a Linux distribution, check how your distro links Brotli. On Debian, the fix comes from the system `brotli` package, not from the Node version number, so `node -v` alone can mislead you in either direction.
@@ -110,7 +115,7 @@ find /opt /srv /usr/local \( -name '*.pem' -o -name '*.crt' \) 2>/dev/null | whi
 done
 ```
 
-If something you control turns up, update the OS `ca-certificates` package, Node, your JDK, `certifi`, and your base images. For appliances and devices you can't update quickly, ask the vendor directly when the trust-store update ships. It's also worth checking Certificate Transparency for your domains (crt.sh or your CT monitoring) for any certificate chained to an eMudhra intermediate you didn't request. That's a cheap check that turns "probably fine" into evidence.
+If something you control turns up, update the OS `ca-certificates` package, Node, your JDK, `certifi`, and your base images. For appliances and devices you can't update quickly, ask the vendor directly when the trust-store update ships. It's also worth checking Certificate Transparency for your domains (crt.sh or your CT monitoring) for any certificate chained to an eMudhra intermediate you didn't request. It's a cheap check, but a clean result isn't proof. Someone holding a recovered key can sign a certificate and never log it, and clients that don't enforce CT won't notice.
 
 ## Also worth your attention this week
 

@@ -22,7 +22,7 @@ The scheduler tries to keep `M`s busy by assigning them `P`s. When an `M` needs 
 
 ## GOMAXPROCS: More Than Just CPU Cores
 
-`GOMAXPROCS` controls the number of `P`s that the Go runtime can use simultaneously. By default, `GOMAXPROCS` is set to the number of logical CPUs available on the machine. This default is often a good starting point, but it's not always optimal for all workloads, especially those with significant I/O, CGO calls, or specific concurrency patterns.
+`GOMAXPROCS` controls the number of `P`s that the Go runtime can use simultaneously. By default, `GOMAXPROCS` is set to the number of logical CPUs available on the machine; since Go 1.25, on Linux, it is capped at the container's cgroup CPU limit when that is lower. This default is often a good starting point, but it's not always optimal for all workloads, especially those with significant I/O, CGO calls, or specific concurrency patterns.
 
 Many developers mistakenly believe that increasing `GOMAXPROCS` beyond the number of physical cores will always improve performance. In CPU-bound scenarios, this is rarely true and can even be detrimental. Each `P` introduces scheduling overhead. More `P`s mean more context switching, more cache invalidations, and potentially more contention for shared resources.
 
@@ -101,7 +101,7 @@ go run main.go
 
 # In another terminal, run vegeta
 echo "GET http://localhost:8080/?iterations=50000000" | vegeta attack -rate=50/1s -duration=30s -output=metrics.bin
-vegeta report -inputs=metrics.bin -reporter=text
+vegeta report -type=text metrics.bin
 ```
 
 You'll see a baseline P99.
@@ -114,10 +114,10 @@ GOMAXPROCS=16 go run main.go
 
 # Run vegeta again
 echo "GET http://localhost:8080/?iterations=50000000" | vegeta attack -rate=50/1s -duration=30s -output=metrics.bin
-vegeta report -inputs=metrics.bin -reporter=text
+vegeta report -type=text metrics.bin
 ```
 
-You might observe that while average latency (P50) doesn't change drastically, your P99 latency could increase. The scheduler is working harder, leading to more jitter in execution times.
+You might observe that while median latency (P50) doesn't change drastically, your P99 latency could increase. The scheduler is working harder, leading to more jitter in execution times.
 
 **Scenario 3: GOMAXPROCS set to a lower value (e.g., 4)**
 
@@ -127,7 +127,7 @@ GOMAXPROCS=4 go run main.go
 
 # Run vegeta again
 echo "GET http://localhost:8080/?iterations=50000000" | vegeta attack -rate=50/1s -duration=30s -output=metrics.bin
-vegeta report -inputs=metrics.bin -reporter=text
+vegeta report -type=text metrics.bin
 ```
 
 For a purely CPU-bound workload, you might find that a `GOMAXPROCS` value equal to or slightly less than the number of physical cores yields the best P99. The key here is *physical* cores, not logical cores (hyper-threading). Hyper-threading provides two logical cores for one physical core, but they share execution units. For CPU-bound tasks, having `P`s equal to logical cores can lead to oversubscription of physical resources.
@@ -138,9 +138,9 @@ For a purely CPU-bound workload, you might find that a `GOMAXPROCS` value equal 
 
 2.  **I/O-Bound Workloads:** If your service spends most of its time waiting for network requests, database calls, or disk I/O, Go goroutines will yield the `M` when blocking. In such cases, having `GOMAXPROCS` equal to the number of logical cores (the default) is usually fine, as the `M`s can be utilized by other `P`s while one is blocked. Increasing it further might not help significantly and could add overhead.
 
-3.  **CGO Calls:** CGO calls block the OS thread (`M`) that executes them. If your Go service makes extensive CGO calls that take a long time, the `M` is effectively removed from the Go scheduler's pool until the CGO call returns. In such scenarios, if you have many concurrent CGO calls, you might need to *increase* `GOMAXPROCS` to ensure there are enough `M`s available to service other Go goroutines. This is a nuanced case and requires careful profiling.
+3.  **CGO Calls:** CGO calls block the OS thread (`M`) that executes them. If your Go service makes extensive CGO calls that take a long time, the `M` is effectively removed from the Go scheduler's pool until the CGO call returns. The runtime treats this like a blocking system call: the `P` can be handed to another `M`, and the runtime starts more `M`s as needed. Threads blocked this way don't count against `GOMAXPROCS`, so raising it is not how you get more `M`s. With many concurrent CGO calls, watch the thread count instead, and consider limiting how many calls run at once.
 
-4.  **Resource Constrained Environments (e.g., Kubernetes pods with CPU limits):** If your container is restricted to, say, 2 CPU cores, setting `GOMAXPROCS` to 8 (the default on an 8-core host) inside the container can be detrimental. The Go scheduler will try to utilize 8 `P`s, but the OS scheduler will only give it 2 cores' worth of time, leading to significant context switching and wasted effort. In these cases, explicitly setting `GOMAXPROCS` to the CPU limit (e.g., `GOMAXPROCS=2`) is crucial.
+4.  **Resource Constrained Environments (e.g., Kubernetes pods with CPU limits):** If your container is restricted to, say, 2 CPU cores, running with `GOMAXPROCS` at 8 (the default on an 8-core host before Go 1.25) inside the container can be detrimental. The Go scheduler will try to utilize 8 `P`s, but the OS scheduler will only give it 2 cores' worth of time, leading to significant context switching and wasted effort. On those versions, explicitly setting `GOMAXPROCS` to the CPU limit (e.g., `GOMAXPROCS=2`) is crucial. From Go 1.25 the runtime reads the cgroup CPU limit itself on Linux and follows it if it changes, provided `go.mod` also declares Go 1.25 or later. Setting the value by hand turns that off.
 
 ## How to Set GOMAXPROCS
 
@@ -168,9 +168,9 @@ You have two primary ways to set `GOMAXPROCS`:
 ## Actionable Takeaways
 
 *   **Don't blindly trust the default `GOMAXPROCS`.** While good, it's not always optimal for your specific workload.
-*   **Profile, Profile, Profile!** Always measure your P99 latency under realistic load with different `GOMAXPROCS` values. Tools like `pprof` (especially `trace`) and external load testers are your best friends.
+*   **Profile, Profile, Profile!** Always measure your P99 latency under realistic load with different `GOMAXPROCS` values. Tools like `pprof`, the execution tracer (`go tool trace`) and external load testers are your best friends.
 *   **Consider Physical vs. Logical Cores:** For CPU-bound Go applications, start by experimenting with `GOMAXPROCS` set to the number of *physical* CPU cores.
-*   **Be Mindful of Container Limits:** If running in a containerized environment with CPU limits, explicitly set `GOMAXPROCS` to match those limits.
+*   **Be Mindful of Container Limits:** If running in a containerized environment with CPU limits, check which Go version you build with. Before Go 1.25, explicitly set `GOMAXPROCS` to match those limits; from Go 1.25 on Linux, the default already does.
 *   **I/O vs. CPU:** Understand if your service is primarily I/O-bound or CPU-bound. This heavily influences the optimal `GOMAXPROCS` setting.
 *   **Monitor Jitter:** Look for increased variance in request latencies as an indicator of scheduler contention.
 

@@ -170,6 +170,9 @@ table inet egress_filter {
     # Drop SMB/NetBIOS session traffic leaving the org
     ip daddr != @internal_nets tcp dport { 139, 445 } \
       log prefix "EGRESS-SMB-DROP " drop
+    # The rule above matches IPv4 only. Exclude your own global prefix here if you have one
+    ip6 daddr != { fc00::/7, fe80::/10 } tcp dport { 139, 445 } \
+      log prefix "EGRESS-SMB-DROP " drop
   }
 }
 ```
@@ -193,6 +196,13 @@ $publicRanges = @(
 New-NetFirewallRule -DisplayName 'Block Outbound SMB to Public Internet' `
     -Direction Outbound -Action Block -Protocol TCP `
     -RemotePort 445,139 -RemoteAddress $publicRanges `
+    -Profile Any -Group 'Security Baseline'
+
+# The ranges above are IPv4 only, so block SMB to global IPv6 addresses too.
+# If you use a global IPv6 prefix internally, narrow 2000::/3 to leave it out.
+New-NetFirewallRule -DisplayName 'Block Outbound SMB to Public Internet (IPv6)' `
+    -Direction Outbound -Action Block -Protocol TCP `
+    -RemotePort 445,139 -RemoteAddress '2000::/3' `
     -Profile Any -Group 'Security Baseline'
 ```
 
@@ -268,20 +278,19 @@ The bug is being exploited in the wild, so treat "we patched" as only half the j
 
 ### Hunt 1: Outlook Reaching Out over SMB
 
-Outlook has no business initiating SMB connections to public IP addresses:
+No workstation has business making SMB connections to public IP addresses. The Windows kernel (PID 4) opens these connections, not `outlook.exe`, so don't filter on the Outlook process name:
 
 ```kql
 DeviceNetworkEvents
 | where Timestamp > ago(30d)
-| where InitiatingProcessFileName in~ ("outlook.exe", "olk.exe")
 | where RemotePort in (139, 445)
 | where RemoteIPType == "Public"
-| project Timestamp, DeviceName, InitiatingProcessAccountName,
-          RemoteIP, RemotePort, ActionType
+| project Timestamp, DeviceName, InitiatingProcessFileName, InitiatingProcessId,
+          InitiatingProcessAccountName, RemoteIP, RemotePort, ActionType
 | order by Timestamp desc
 ```
 
-Widen it to any process. SMB to the internet from a workstation is suspicious no matter what started it:
+Then group the same traffic by destination. SMB to the internet from a workstation is suspicious no matter what started it:
 
 ```kql
 DeviceNetworkEvents
@@ -308,7 +317,7 @@ DeviceProcessEvents
           InitiatingProcessFileName
 ```
 
-Look for external hostnames or IP addresses in the command line. Pay special attention when the parent chain traces back to Outlook.
+Look for external hostnames or IP addresses in the command line. The parent will be the `svchost.exe` that hosts the WebClient service, not Outlook, so judge each hit by its destination and timing.
 
 ### Hunt 3: Your Firewall Already Has the Evidence
 
@@ -360,7 +369,7 @@ Prioritize these patterns:
 
 - **Privileged accounts** authenticating with NTLM at all. If they're in Protected Users, this shouldn't happen.
 - **NTLM logons to domain controllers, AD CS servers, or file servers** from workstation IPs that don't match the claimed `WorkstationName`.
-- **Machine account NTLM authentications** (`TargetUserName` ending in `$`) arriving from IP addresses that aren't that machine. This is the classic signature of coerced-authentication relay.
+- **Machine account NTLM authentications** (`TargetUserName` ending in `$`) arriving from IP addresses that aren't that machine. This is the classic signature of coerced-authentication relay. The query above filters these accounts out, so run it again without the `TargetUserName !endswith "$"` condition to see them.
 - **Defender for Identity alerts** for suspected NTLM relay or NTLM authentication tampering. If you run MDI, start here.
 
 ---
@@ -396,7 +405,7 @@ If the hunts turn up confirmed outbound authentication to attacker infrastructur
 
 ## Final Thought
 
-With 1,259 CVEs in a single release, any one bug can get lost in the noise. This one shouldn't. It's exploited, it targets the application every employee keeps open all day, and it can hand attackers credential material with little or no user interaction.
+With 1,259 CVEs in a single release, any one bug can get lost in the noise. This one shouldn't. It's exploited, it targets the application every employee keeps open all day, and it can hand attackers credential material when someone opens a single crafted message file.
 
 Patch it this week. More importantly, use it as the reason to finish the work that makes this whole bug class irrelevant. When no SMB leaves your network, NTLM is restricted, and every relay target requires signing or channel binding, the next Outlook hash-leak advisory becomes a routine patch instead of an incident.
 

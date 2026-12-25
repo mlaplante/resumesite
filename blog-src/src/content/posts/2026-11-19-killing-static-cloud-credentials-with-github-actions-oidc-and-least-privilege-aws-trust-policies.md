@@ -27,7 +27,7 @@ Knowing the mechanics makes the security model obvious, so start here:
 5. AWS validates the signature against GitHub's published keys. It then evaluates the role's **trust policy conditions** against the token's claims.
 6. If the conditions match, STS returns credentials, valid for one hour by default.
 
-Step 5 is the important part. AWS will happily accept *any* validly signed GitHub token. That includes tokens minted for a repository an attacker controls on their own GitHub account. The only things that separate your org's workflows from the rest of GitHub are the `aud` and `sub` conditions in your trust policy.
+Step 5 is the important part. AWS will happily accept *any* validly signed GitHub token. That includes tokens minted for a repository an attacker controls on their own GitHub account. The only things that separate your org's workflows from the rest of GitHub are the claim conditions in your trust policy, `sub` above all.
 
 ## Baseline Setup in Terraform
 
@@ -86,6 +86,8 @@ resource "aws_iam_role" "payments_prod_deploy" {
   }
 }
 ```
+
+That `sub` value is the older, name-only format. Repositories created, renamed, or transferred after July 15, 2026 send `repo:acme-corp@<owner-id>/payments-api@<repo-id>:environment:production` instead, so match the format your repository actually uses. The other examples in this post use the older one.
 
 Then the workflow side:
 
@@ -236,11 +238,11 @@ resource "github_repository_environment_deployment_policy" "main_only" {
 
 The default subject has two weaknesses.
 
-**First, it uses names, not IDs.** If you rename your org, or delete a repository and someone later registers that name, a trust policy keyed on `repo:acme-corp/payments-api` could end up trusting the wrong thing. GitHub protects popular namespaces, but "probably fine" isn't a security posture.
+**First, on older repositories it uses names, not IDs.** A trust policy keyed on `repo:acme-corp/payments-api` trusts a name, not a specific repository. GitHub closed this gap for repositories created, renamed, or transferred after July 15, 2026 by putting owner and repository IDs in the default subject. Older repositories keep the name-only format unless you opt in, so a recycled name is still a risk there.
 
 **Second, it can't express *which workflow* is running.** If you've centralized deployment logic in a reusable workflow owned by your platform team, you want AWS to verify that the token came from *that* workflow at *that* ref. You don't want to accept any YAML a developer wrote in the calling repo.
 
-GitHub lets you customize which claims are included in `sub`. AWS IAM condition keys for GitHub's provider are effectively limited to `aud` and `sub`. So putting the claims you care about *into* `sub` is the practical way to make them enforceable.
+You have two ways to enforce those claims. Since early 2026, AWS IAM exposes several of them as condition keys of their own, including `repository_id`, `repository_owner_id`, `environment`, and `job_workflow_ref`, so a trust policy can test them directly alongside `sub`. GitHub also lets you customize which claims are included in `sub`, which keeps the whole identity in one exact-match string. The rest of this section takes that second route.
 
 ```bash
 # Repository-level customization (org-level also available via /orgs/{org}/...)
@@ -390,7 +392,7 @@ def audit_statement(stmt):
     auds = collect_conditions(cond, AUD_KEY)
 
     if not subs:
-        findings.append("CRITICAL: no sub condition (trusts all of GitHub)")
+        findings.append("CRITICAL: no sub condition (trusts all of GitHub unless another claim key restricts it)")
     if not auds:
         findings.append("HIGH: no aud condition")
 
@@ -427,7 +429,7 @@ Run it across every account in your org. AWS Organizations plus a cross-account 
 
 ## Detecting Misuse in CloudTrail
 
-Every successful or failed federation attempt logs an `AssumeRoleWithWebIdentity` event. The `userIdentity.userName` field contains the token's `sub`, which tells you exactly which repo and context requested access.
+Successful and failed federation attempts log an `AssumeRoleWithWebIdentity` event, although AWS notes that some unauthenticated requests may not be recorded. The `userIdentity.userName` field contains the token's `sub`, which tells you exactly which repo and context requested access.
 
 ```sql
 -- Athena: GitHub OIDC role assumptions over the last 7 days
@@ -440,7 +442,7 @@ SELECT
   errorcode
 FROM cloudtrail_logs
 WHERE eventname = 'AssumeRoleWithWebIdentity'
-  AND useridentity.identityprovider LIKE '%token.actions.githubusercontent.com%'
+  AND useridentity.principalid LIKE '%token.actions.githubusercontent.com%'
   AND from_iso8601_timestamp(eventtime) > current_timestamp - INTERVAL '7' DAY
 ORDER BY eventtime DESC;
 ```

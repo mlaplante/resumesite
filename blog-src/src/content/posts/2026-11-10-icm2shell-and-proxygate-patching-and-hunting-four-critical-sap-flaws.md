@@ -10,7 +10,7 @@ excerpt: "On SAP's November Security Patch Day (November 10, 2026), SAP fixed fo
 
 On SAP's November Security Patch Day (November 10, 2026), SAP fixed four vulnerabilities and rated every one of them **CVSS 10.0**. All four can be exploited **without authentication**. Three are in the **SAP NetWeaver application server**. One is in the **SAP Web Dispatcher**, the component that often accepts HTTP traffic from the internet and passes it to NetWeaver. SAP and early reporting say **two of the four allow remote code execution**.
 
-In this post I call the server-side attack path **ICM2SHELL** and the Web Dispatcher attack path **PROXYGATE**. These are working labels for the two halves of the problem, not official names. Use the SAP advisory for the mapping of CVEs to components.
+The two names come from Onapsis, which reported the issues behind them. [**ICM2SHELL**](https://onapsis.com/blog/icm2shell-cve-2026-76964-cve-2026-89126-sap-netweaver-web-dispatcher-threat-advisory/) is one memory corruption bug in WebSocket handling that affects both the ICM (CVE-2026-76964) and the Web Dispatcher (CVE-2026-89126). [**PROXYGATE**](https://onapsis.com/blog/proxygate-cve-2026-89103-sap-netweaver-gateway-threat-advisory/) (CVE-2026-89103) is in the **SAP Gateway**, the RFC component on ports 33NN and 48NN, not in the Web Dispatcher. The fourth flaw, CVE-2026-120017, is an authentication bypass in the ABAP SAML2 service provider.
 
 When a perimeter component and the application server behind it both receive 10.0 ratings in the same month, treat it as an incident-response exercise, not a routine patch cycle. This post covers four steps: finding your exposed systems, building an accurate version inventory, patching in the right order, applying interim controls, and hunting for evidence that someone exploited the flaws before you patched.
 
@@ -23,9 +23,9 @@ Here is what has been reported:
 - Three affect SAP NetWeaver AS. One affects SAP Web Dispatcher.
 - Two can lead to remote code execution.
 
-I am **not** going to list CVE IDs, SAP Note numbers, affected kernel or support package levels, or exploitation status. Several things are still unknown or unconfirmed, and you should look them up yourself:
+Beyond the CVE IDs above, I am **not** going to list SAP Note numbers, affected kernel or support package levels, or exploitation status. Several things are still unknown or unconfirmed, and you should look them up yourself:
 
-- **The CVE IDs and SAP Security Note numbers.** Pull them from the November 2026 Patch Day page on the SAP Support Portal.
+- **The SAP Security Note number for each CVE.** Pull them from the November 2026 Patch Day page on the SAP Support Portal.
 - **Affected releases and fixed patch levels.** Some fixes ship as kernel patches and some as ABAP or Java corrections. The Note tells you which.
 - **Whether SAP has published a workaround** for teams that cannot patch immediately.
 - **Whether exploitation in the wild has been confirmed.** Check the advisory, your threat intel feeds, and CISA KEV.
@@ -56,7 +56,7 @@ The **Web Dispatcher** usually sits at the edge, so a flaw there that needs no a
 
 The **Internet Communication Manager (ICM)** is the HTTP engine inside every NetWeaver instance. Even when a Web Dispatcher sits in front of it, the Dispatcher forwards requests to the ICM. A flaw in the request-handling path can therefore pass straight through the proxy.
 
-The combination is what makes this month dangerous. If the PROXYGATE-class flaw weakens the front door and the ICM2SHELL-class flaw provides code execution, an attacker may only need to reach the edge.
+The combination is what makes this month dangerous. The ICM2SHELL bug sits in both the front door and the engine behind it, so an attacker may only need to reach the edge. PROXYGATE adds a second way in that never touches HTTP: any SAP Gateway port the attacker can reach.
 
 ## Step 1: Find Every Exposed System, Including the Ones Nobody Told You About
 
@@ -85,6 +85,7 @@ Common SAP HTTP ports follow the instance number (`NN`):
 | ICM (ABAP) HTTP / HTTPS | `80NN`, `443NN` (e.g., 8000, 44300) |
 | AS Java HTTP / HTTPS | `5NN00`, `5NN01` (e.g., 50000, 50001) |
 | sapstartsrv (SAPControl) HTTP / HTTPS | `5NN13`, `5NN14` |
+| SAP Gateway (RFC) / with SNC | `33NN`, `48NN` (e.g., 3300, 4800) |
 | Message server HTTP | `81NN` |
 | Web Dispatcher | Anything, often 80/443 or 8xxx/44xxx |
 
@@ -92,7 +93,7 @@ A quick sweep from an external vantage point:
 
 ```bash
 nmap -Pn -sV --open \
-  -p 80,443,8000-8010,8100-8110,44300-44310,50000-50001,50013-50014,50100-50101,50113-50114 \
+  -p 80,443,3300-3310,4800-4810,8000-8010,8100-8110,44300-44310,50000-50001,50013-50014,50100-50101,50113-50114 \
   --script http-headers,http-title \
   -oA sap_perimeter_$(date +%F) \
   -iL external_ranges.txt
@@ -204,14 +205,14 @@ A minimal Ansible play gives you a fleet-wide snapshot:
 
 Join this output with the results from Step 1. The rows you care about most are **internet-reachable** and **below the fixed level**. That is your patch-first list.
 
-Don't forget **embedded Web Dispatchers**. Newer releases can run a Web Dispatcher inside an ABAP instance. Some S/4HANA and Fiori front-end designs use one, and it is easy to miss because no separate `sapwebdisp` binary is running.
+Don't forget **embedded Web Dispatchers**. Newer releases can run a Web Dispatcher inside the (A)SCS instance. Some S/4HANA and Fiori front-end designs use one, and it is easy to miss because it has no instance or SID of its own.
 
 ## Step 3: Patch in the Right Order
 
 ### Prioritization
 
 1. **Internet-facing Web Dispatchers.** They are the most exposed, and kernel replacement on a standalone Web Dispatcher is usually quick.
-2. **NetWeaver systems reachable through those Dispatchers**, or directly exposed. Production first, unless a dev or QA system is internet-facing. In that case the exposed system goes first.
+2. **NetWeaver systems reachable through those Dispatchers**, or directly exposed, including through an SAP Gateway port. Production first, unless a dev or QA system is internet-facing. In that case the exposed system goes first.
 3. **Internal-only systems**, on an accelerated but planned schedule.
 
 ### Web Dispatcher kernel replacement (standalone)
@@ -247,6 +248,7 @@ How you patch NetWeaver depends on what the Notes say:
 - **Kernel fixes:** use the standard kernel update through SUM, or a manual `SAPCAR` replacement with the `sapcpe` distribution to all instances. Remember that every application server and the ASCS/SCS need a consistent kernel.
 - **ABAP corrections:** implement them via SNOTE if the Note supports it, or apply the support package.
 - **AS Java fixes:** deploy via SUM or the deployment tooling referenced in the Note.
+- **SAP Gateway (PROXYGATE):** after the kernel update, check the `prxyinfo` file as well. Onapsis warns that a permissive `prxyinfo` leaves the system vulnerable whatever its patch level.
 
 ### Verify that the fix actually took effect
 
@@ -261,9 +263,12 @@ Some SAP teams cannot patch production within days. If that applies to you, redu
 The most effective mitigation is to remove the unauthenticated network path entirely:
 
 - Restrict Web Dispatcher and ICM listeners to known partner IPs or VPN ranges at the firewall.
+- Restrict the SAP Gateway ports (33NN and 48NN) to hosts that need RFC access, and tighten `prxyinfo`. On kernels that support it, `gw/acl_mode_proxy = 1` makes the default restrictive.
 - Put internet-facing Fiori or portal access behind an authenticating reverse proxy or zero-trust access broker. That way, unauthenticated traffic never reaches SAP code.
 
 ### Restrict paths at the Web Dispatcher
+
+Path rules reduce exposure, but don't count on them against ICM2SHELL: that bug is in the WebSocket handling of the Web Dispatcher and ICM themselves. Onapsis's interim measure for it is to set `icm/HTTP/support_websocket_upgrade = FALSE` and restart the component, which breaks anything that depends on WebSockets.
 
 The Web Dispatcher's modification handler can block request paths before they are forwarded. Point it at a rules file:
 
@@ -300,15 +305,15 @@ Assume the bugs were exploitable before the Patch Day announcement. For internet
 
 ### 5a. Process lineage: SAP processes spawning shells
 
-When code execution succeeds against an SAP server, the result usually shows up as an SAP process spawning something it shouldn't. Watch these parent process names: `icman`, `disp+work`, `jstart`, `sapwebdisp`, and `sapstartsrv`.
+When code execution succeeds against an SAP server, the result usually shows up as an SAP process spawning something it shouldn't. Watch these parent process names: `icman`, `gwrd` (the SAP Gateway), `disp+work`, `jstart`, `sapwebdisp`, and `sapstartsrv`.
 
 **Microsoft Defender for Endpoint (KQL):**
 
 ```kql
 DeviceProcessEvents
 | where Timestamp > ago(30d)
-| where InitiatingProcessFileName in~ ("icman","disp+work","jstart","sapwebdisp","sapstartsrv",
-                                       "icman.exe","disp+work.exe","jstart.exe","sapwebdisp.exe")
+| where InitiatingProcessFileName in~ ("icman","gwrd","disp+work","jstart","sapwebdisp","sapstartsrv",
+                                       "icman.exe","gwrd.exe","disp+work.exe","jstart.exe","sapwebdisp.exe","sapstartsrv.exe")
 | where FileName in~ ("sh","bash","dash","ksh","python","python3","perl","curl","wget","nc","ncat",
                       "base64","cmd.exe","powershell.exe","pwsh.exe","certutil.exe","bitsadmin.exe")
 | project Timestamp, DeviceName, AccountName, InitiatingProcessFileName,
@@ -326,7 +331,7 @@ DeviceProcessEvents
 
 ```bash
 ausearch -k sap_exec -i --start today | \
-  awk '/^type=SYSCALL/ {ppid=$0} /^type=EXECVE/ {print ppid; print}' | \
+  awk '/^type=EXECVE/ {cmd=$0} /^type=SYSCALL/ {print $0 " " cmd; cmd=""}' | \
   egrep -i "bash|sh -c|curl|wget|python|perl|nc "
 ```
 
@@ -405,9 +410,9 @@ Process and file artifacts aren't the only signal. Inside the application, look 
 - **Discover from the network inward.** Fingerprint by header, path, and port, and assume the CMDB is missing some Web Dispatchers and sandboxes.
 - **Verify versions on the host.** Use `disp+work -version`, `sapwebdisp -version`, or `sapcontrol GetVersionInfo`, and check again after patching.
 - **Patch internet-facing Web Dispatchers first,** then the NetWeaver systems they front.
-- **If you can't patch today, close the path.** Restrict listeners with IP allowlists, allowlist the paths the Web Dispatcher forwards, and block `/sap/public/info` at the edge permanently.
+- **If you can't patch today, close the path.** Restrict listeners with IP allowlists, including the SAP Gateway ports (33NN and 48NN), tighten `prxyinfo`, turn off WebSocket support if you can live without it, allowlist the paths the Web Dispatcher forwards, and block `/sap/public/info` at the edge permanently.
 - **Hunt for child processes of SAP binaries.** Shells, downloaders, and interpreters spawned by `icman`, `disp+work`, `jstart`, or `sapwebdisp` are the highest-value signal you have.
-- **Get CVE IDs, SAP Note numbers, fixed patch levels, and any workaround from the SAP advisory itself.** Don't rely on secondhand summaries, including this one.
+- **Get SAP Note numbers, fixed patch levels, and any workaround from the SAP advisory itself.** Don't rely on secondhand summaries, including this one.
 
 SAP systems are where the money, the payroll, and the supply chain live. Your patch SLAs for ERP should be held to the same standard as for VPN appliances, because attackers already target both.
 

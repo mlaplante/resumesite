@@ -63,7 +63,7 @@ A quick Nmap pass across your public ranges:
 
 ```bash
 # wan_ips.txt = your organization's public IPs/CIDRs, one per line
-nmap -Pn -p 443,4433,8443 \
+nmap -Pn -sV -p 443,4433,8443 \
   --script ssl-cert,http-title \
   -iL wan_ips.txt \
   -oA sonicwall_exposure
@@ -268,13 +268,14 @@ Expect some noise: clock skew, accounts legitimately exempted from MFA, and user
 
 ### Hunt 2: Anomalous Successful Logins
 
-Even without MFA correlation, successful SSL-VPN logins often stand out. SonicWall syslog uses key=value pairs (fields like `msg=`, `src=`, `usr=`), but message IDs and wording vary across firmware. Check the log event reference for your SonicOS version and tune the search. A starting point in Splunk:
+Even without MFA correlation, successful SSL-VPN logins often stand out. SonicWall syslog uses key=value pairs (fields like `msg=`, `src=`, `usr=`). `src=` can carry the port and interface after the address (`ip:port:interface`), so the search below pulls out the address first. Message IDs and wording vary across firmware. Check the log event reference for your SonicOS version and tune the search. A starting point in Splunk:
 
 ```spl
 index=network sourcetype=sonicwall* ("SSL VPN" OR "SSLVPN") ("login" OR "logged in")
-| iplocation src
+| rex field=src "^(?<src_ip>\d{1,3}(?:\.\d{1,3}){3})"
+| iplocation src_ip
 | stats earliest(_time) as first_seen latest(_time) as last_seen
-        dc(src) as distinct_ips values(Country) as countries
+        dc(src_ip) as distinct_ips values(Country) as countries
         count by usr
 | where distinct_ips > 3 OR mvcount(countries) > 1
 | convert ctime(first_seen) ctime(last_seen)
