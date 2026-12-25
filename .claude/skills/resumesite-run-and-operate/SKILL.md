@@ -173,7 +173,9 @@ The scheduled workflow (`generate-blog-post.yml`):
 2. If a new file under `blog-src/src/content/posts/` shows up in
    `git status --porcelain`, it sanitizes the extracted `title:` for shell
    safety, creates branch `blog/draft-<date>-<slug>`, commits, pushes, and
-   opens a PR against `master` labeled `blog-draft`.
+   opens a PR against `master` labeled `blog-draft`. A separate `check-claims`
+   job then comments on that PR with the draft's doubtful claims
+   (`scripts/check-claims.js`; advisory, it never blocks).
 3. **The PR body says outright: "the post is written directly into `posts/`,
    so merging this PR publishes and deploys it to the site."** There is no
    separate promotion step for this pipeline — merge = publish. Reviewing and

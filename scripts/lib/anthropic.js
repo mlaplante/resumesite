@@ -73,7 +73,9 @@ function responseText(message) {
 
 // Build a `generate()` bound to a client. `onServed(model)` reports which model
 // actually answered, so the workflow can say who wrote the draft.
-export function createGenerate({ client, models = MODELS, onServed = () => {} } = {}) {
+// `onMessage(model, message)` sees every response, refused and cut-off ones
+// included, because those are billed too.
+export function createGenerate({ client, models = MODELS, onServed = () => {}, onMessage = () => {} } = {}) {
   let resolvedClient = client;
 
   return async function generate({ system, user, maxTokens }) {
@@ -102,6 +104,7 @@ export function createGenerate({ client, models = MODELS, onServed = () => {} } 
         console.warn(`${reason} — trying next model...`);
         continue;
       }
+      onMessage(model, message);
 
       // A response cut off by `max_tokens` (or declined with `refusal`) still
       // arrives as a 200 with partial text. Only a natural finish is usable —

@@ -91,6 +91,7 @@ resumesite/
 │   └── schema.sql                  # D1 table + indexes
 ├── scripts/                        # AI blog draft generators
 │   ├── lib/blog-post.js            # Shared mode/dedupe/frontmatter logic
+│   ├── check-claims.js             # Lists a draft's doubtful claims
 │   ├── lib/news.js                 # Security-news RSS/Atom feeds for topic grounding
 │   ├── lib/anthropic.js            # Claude client (Opus 5.5 -> Sonnet 5.5)
 │   ├── lib/provider-chain.js       # Ordered provider fallback
@@ -277,6 +278,25 @@ to write any post whose title (case-insensitive) or slug (any date prefix)
 matches an existing post, and the content tests fail CI on repeated titles
 or slugs — the pipeline once published the same post twice ten days apart.
 
+### Claims check on drafts
+
+After the daily workflow opens a draft PR, a separate `check-claims` job reads
+the draft and comments with the claims that look doubtful: commands, flags,
+APIs, queries, versions and vendor facts, each with its line number and what
+would settle it. It looks for the error types the audits in
+`docs/content-accuracy-audit*.md` found. It only flags: it never edits the post
+or blocks the merge, and if it can't finish, the comment says the post was not
+checked.
+
+```bash
+node scripts/check-claims.js blog-src/src/content/posts/<post>.md  # one paid request
+```
+
+It uses the same models as the generator (`scripts/lib/anthropic.js`) at medium
+effort, without web access, so it can say that a vendor fact needs confirming
+but can't confirm it. Each comment ends with what that check cost. To turn it
+off, remove the `check-claims` job from `generate-blog-post.yml`.
+
 ### Backfilling `updated:` on heavily-edited posts
 
 ```bash
@@ -324,7 +344,7 @@ The site deploys to **Cloudflare** as a Worker plus static assets:
 | `ci.yml`                       | PRs / push to master | ESLint, Worker + lib tests, Astro typecheck, full build, Lighthouse audit |
 | `codeql.yml`                   | PRs / push / weekly  | CodeQL static analysis of the Worker and scripts |
 | `dependabot-auto-merge.yml`    | Dependabot PRs       | Flag minor/patch dependency PRs for auto-merge |
-| `generate-blog-post.yml`       | Worker cron / daily  | Generate an AI blog draft (Claude, then Gemini) and open a PR for review; merging the PR publishes it. Dispatched daily at 07:23 UTC by the Worker's cron trigger; the GitHub `schedule:` is a backup that skips itself if today's draft exists |
+| `generate-blog-post.yml`       | Worker cron / daily  | Generate an AI blog draft (Claude, then Gemini) and open a PR for review, with a comment listing doubtful claims; merging the PR publishes it. Dispatched daily at 07:23 UTC by the Worker's cron trigger; the GitHub `schedule:` is a backup that skips itself if today's draft exists |
 | `gitleaks.yml`                 | PRs / push to master | Secret scanning over the full git history |
 | `link-check.yml`               | Weekly / manual      | Dead-link sweep of blog content; files an issue with the report |
 | `lint-workflows.yml`           | Workflow changes     | actionlint + zizmor security audit of workflow YAML |
