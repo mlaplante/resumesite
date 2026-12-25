@@ -35,9 +35,12 @@ Let's illustrate this with a simple C program that creates a new `user_namespace
 First, we need to ensure our kernel supports `user_namespaces`. Most modern Linux distributions do, but you can check:
 
 ```bash
-sysctl kernel.unprivileged_userns_clone
-# Expected output: kernel.unprivileged_userns_clone = 1
-# If it's 0, you might need to enable it: sudo sysctl -w kernel.unprivileged_userns_clone=1
+sysctl user.max_user_namespaces
+# Any value above 0 means the kernel allows user namespaces
+# Some distributions add a second switch. Where it exists, it must be 1:
+# sudo sysctl -w kernel.unprivileged_userns_clone=1
+# Ubuntu 24.04 also restricts them through AppArmor. While
+# kernel.apparmor_restrict_unprivileged_userns is 1, the program below gets no capabilities.
 ```
 
 Now, let's write a simple C program (`userns_shell.c`):
@@ -52,6 +55,8 @@ Now, let's write a simple C program (`userns_shell.c`):
 #include <string.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <signal.h>
 
 #define STACK_SIZE (1024 * 1024)
 static char child_stack[STACK_SIZE];
@@ -73,6 +78,17 @@ static int write_file(const char *path, const char *value) {
 }
 
 int child_main(void *arg) {
+    // Wait until the parent has written our UID/GID maps. It closes the write
+    // end of the pipe when it is done, so read() then returns 0 (EOF).
+    int *pipe_fd = (int *)arg;
+    char ch;
+    close(pipe_fd[1]);
+    if (read(pipe_fd[0], &ch, 1) != 0) {
+        fprintf(stderr, "Unexpected result while waiting for the parent\n");
+        exit(EXIT_FAILURE);
+    }
+    close(pipe_fd[0]);
+
     printf("Inside the child process (new namespaces).\n");
 
     // Set up UID and GID mappings for the new user namespace
@@ -105,11 +121,18 @@ int child_main(void *arg) {
 int main() {
     printf("Host process UID: %d, GID: %d\n", getuid(), getgid());
 
+    // Pipe that holds the child back until its UID/GID maps exist
+    int pipe_fd[2];
+    if (pipe(pipe_fd) == -1) {
+        perror("pipe");
+        exit(EXIT_FAILURE);
+    }
+
     // Create a new user namespace, then other namespaces
     // CLONE_NEWUSER is required to create other namespaces as unprivileged user
     pid_t child_pid = clone(child_main, child_stack + STACK_SIZE,
                             CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWNET | CLONE_NEWNS | SIGCHLD,
-                            NULL);
+                            pipe_fd);
     if (child_pid == -1) {
         perror("clone");
         exit(EXIT_FAILURE);
@@ -127,8 +150,8 @@ int main() {
     snprintf(uid_map_path, sizeof(uid_map_path), "/proc/%d/uid_map", child_pid);
     snprintf(map_value, sizeof(map_value), "0 %d 1", getuid()); // Map inner UID 0 to outer getuid(), for 1 UID
     if (write_file(uid_map_path, map_value) == -1) {
-        // If this fails, it often means /etc/subuid and /etc/subgid aren't configured.
-        fprintf(stderr, "Failed to write uid_map. Ensure /etc/subuid is configured for your user.\n");
+        // Mapping only our own UID needs no /etc/subuid entry
+        fprintf(stderr, "Failed to write uid_map. Unprivileged user namespaces may be restricted here.\n");
         kill(child_pid, SIGKILL);
         exit(EXIT_FAILURE);
     }
@@ -146,12 +169,13 @@ int main() {
     snprintf(gid_map_path, sizeof(gid_map_path), "/proc/%d/gid_map", child_pid);
     snprintf(map_value, sizeof(map_value), "0 %d 1", getgid()); // Map inner GID 0 to outer getgid(), for 1 GID
     if (write_file(gid_map_path, map_value) == -1) {
-        fprintf(stderr, "Failed to write gid_map. Ensure /etc/subgid is configured for your user.\n");
+        fprintf(stderr, "Failed to write gid_map. Unprivileged user namespaces may be restricted here.\n");
         kill(child_pid, SIGKILL);
         exit(EXIT_FAILURE);
     }
 
     printf("UID/GID mappings established for child.\n");
+    close(pipe_fd[1]); // Let the child continue
 
     int status;
     waitpid(child_pid, &status, 0);
@@ -167,11 +191,11 @@ int main() {
 gcc -o userns_shell userns_shell.c
 ```
 
-**Before Running (Important!): `/etc/subuid` and `/etc/subgid`**
+**Mapping More Than One ID: `/etc/subuid` and `/etc/subgid`**
 
-For an unprivileged user to create `user_namespaces` and map UIDs/GIDs, the system needs to know which ranges of UIDs/GIDs that user is allowed to "own" within a namespace. This is configured in `/etc/subuid` and `/etc/subgid`.
+Our program needs no setup: an unprivileged user may always map their own UID and GID, one ID each. To map a whole *range* of IDs, as full containers do, the system needs to know which UIDs/GIDs that user is allowed to "own" within a namespace. This is configured in `/etc/subuid` and `/etc/subgid`, which the helper programs `newuidmap` and `newgidmap` check before they write the maps.
 
-Add entries for your user (replace `youruser` with your actual username):
+To set up a range, add entries for your user (replace `youruser` with your actual username):
 
 ```bash
 sudo usermod -v 100000-165535 -w 100000-165535 youruser
@@ -185,7 +209,7 @@ cat /etc/subuid
 cat /etc/subgid
 # Expected: youruser:100000:65536
 ```
-These lines tell the kernel that `youruser` can map internal UIDs/GIDs starting from `100000` on the host, for a total of `65536` IDs. Our program only maps `0` (inside) to `getuid()` (outside), but the `subuid`/`subgid` files are crucial for the kernel to allow the mapping operation at all.
+These lines tell `newuidmap` and `newgidmap` that `youruser` can map internal UIDs/GIDs starting from `100000` on the host, for a total of `65536` IDs. The kernel itself never reads these files. Our program only maps `0` (inside) to `getuid()` (outside), so it works with or without them.
 
 **Running the program:**
 
@@ -221,12 +245,12 @@ Now, try to access host files or resources:
 ls /root
 # ls: cannot open directory '/root': Permission denied
 ls /home/<youruser>
-# ls: cannot open directory '/home/<youruser>': Permission denied
+# Works: the host's files are still visible, and on the host you are still <youruser>
 ```
 
 **Why the `Permission denied`?**
 
-Even though you are `root` *inside* the user namespace, the `mount_namespace` you also created (via `CLONE_NEWNS`) means you don't see the host's filesystem directly. More importantly, the `user_namespace` mapping means that your UID 0 *inside* the namespace is mapped to your unprivileged host UID (e.g., 1000) *outside* the namespace.
+Even though you are `root` *inside* the user namespace, the `user_namespace` mapping means that your UID 0 *inside* the namespace is mapped to your unprivileged host UID (e.g., 1000) *outside* the namespace, and that UID may not read `/root`. The `mount_namespace` you also created (via `CLONE_NEWNS`) does not hide anything by itself: it starts as a copy of the host's mounts, so this shell can still read and change every file your normal user can. Real container runtimes also switch to a separate root filesystem with `pivot_root(2)`.
 
 If you were to break out of this namespace (e.g., if there was a kernel vulnerability), you would land on the host as UID 1000, not UID 0 (root). This is the fundamental security benefit.
 
@@ -234,14 +258,14 @@ If you were to break out of this namespace (e.g., if there was a kernel vulnerab
 
 1.  **Unprivileged Container Runtimes:** Tools like Podman heavily leverage `user_namespaces` to run containers without a root daemon. This eliminates a significant attack surface compared to Docker's traditional daemon model.
 2.  **Rootless Docker:** Recent versions of Docker also support rootless mode, which utilizes `user_namespaces` to run the Docker daemon and containers as an unprivileged user.
-3.  **Custom Sandboxing:** For specific application sandboxing needs, you can use `user_namespaces` with other namespaces (like `cgroups` for resource limits) to create highly customized and secure execution environments without the overhead of a full container runtime.
+3.  **Custom Sandboxing:** For specific application sandboxing needs, you can use `user_namespaces` with other namespaces and with `cgroups` (for resource limits) to create highly customized and secure execution environments without the overhead of a full container runtime.
 4.  **`unshare` Command:** For quick experimentation without writing C code, the `unshare` command (part of `util-linux`) is invaluable:
     ```bash
-    unshare --map-root-user --pid --mount --net --uts bash
+    unshare --map-root-user --fork --pid --mount-proc --net --uts bash
     # You'll be root in a new user/pid/mount/net/uts namespace
-    # Your root user inside will be mapped to a subuid/subgid range on the host.
+    # Your root user inside will be mapped to your own unprivileged UID/GID on the host.
     ```
-    This command relies on `/etc/subuid` and `/etc/subgid` just like our C program.
+    Like our C program, this command maps only your own UID and GID, so it needs no `/etc/subuid` or `/etc/subgid` entries.
 
 ## Conclusion
 

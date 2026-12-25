@@ -23,7 +23,7 @@ The `-dSAFER` sandbox exists to limit what that program can do: no arbitrary fil
 Three properties make this especially dangerous in upload pipelines:
 
 1. **Content sniffing beats extension checks.** ImageMagick and similar libraries detect format from file contents, not the filename. A file named `avatar.jpg` that starts with `%!PS` will be handed to Ghostscript.
-2. **The call is indirect.** Your code calls `Image.open()` or `$imagick->readImage()`. The library calls a delegate. The delegate calls `gs`. No one on the team ever typed "Ghostscript."
+2. **The call is indirect.** Your code calls `thumbnail()` on a Pillow image or `$imagick->readImage()`. The library calls a delegate. The delegate calls `gs`. No one on the team ever typed "Ghostscript."
 3. **Processing happens automatically.** Thumbnailing, metadata extraction, and preview generation often run the moment a file lands, before any human or AV scanner sees it.
 
 ## Step 1: Find Every Place Ghostscript Lives
@@ -104,7 +104,7 @@ rg -n --hidden -i \
 
 A few known paths:
 
-- **Python Pillow:** the EPS plugin shells out to Ghostscript. A bare `Image.open()` on an untrusted file can reach it.
+- **Python Pillow:** the EPS plugin shells out to Ghostscript. `Image.open()` only identifies the file, but the first call that loads pixels (`load()`, `thumbnail()`, `convert()`, `save()`) reaches it.
 - **PHP Imagick, Ruby MiniMagick/RMagick, Python Wand:** all wrap ImageMagick, which uses Ghostscript delegates.
 - **GraphicsMagick:** also delegates PostScript-family formats to Ghostscript.
 - **OCR and PDF processing pipelines:** many use Ghostscript for rasterization or PDF normalization.
@@ -159,10 +159,17 @@ sudo needrestart -r l
 For containers, patching the host does nothing. Rebuild the image from an updated base, redeploy, and confirm in the running container:
 
 ```bash
+# Debian/Ubuntu image: read the full package version, suffix included
+kubectl exec deploy/media-worker -- sh -c 'dpkg -l | grep -Ei "ghostscript|libgs"'
+
+# RHEL-family image
+kubectl exec deploy/media-worker -- sh -c 'rpm -qa | grep -Ei "ghostscript|libgs"'
+
+# Only for Ghostscript built from upstream source
 kubectl exec deploy/media-worker -- gs --version
 ```
 
-Compare that output against the fixed version listed in the advisory. Record it in your ticket. "We upgraded" without evidence is how a stale image survives for six months.
+Compare that output against the fixed version in your distribution's advisory. Distros backport the fix without raising the upstream number, so `gs --version` can print the same value before and after the patch. Ubuntu 24.04's fixed package, for example, still reports 10.02.1. Record the package version in your ticket. "We upgraded" without evidence is how a stale image survives for six months.
 
 ## Step 3: Shrink the Attack Surface So the Next Bypass Hurts Less
 
@@ -392,7 +399,7 @@ On every host or container that processed uploads:
 If you only have an hour today, do these in order:
 
 1. **Inventory:** run the package, container, and delegate checks above. List every service that touches user uploads and has Ghostscript reachable.
-2. **Patch:** upgrade to the fixed release from the vendor advisory, restart processes still holding the old library, rebuild container images, and verify with `gs --version`.
+2. **Patch:** upgrade to the fixed release from the vendor advisory, restart processes still holding the old library, rebuild container images, and verify the installed package version, not just `gs --version`.
 3. **Disable:** deny PS, EPS, XPS, and (if possible) PDF in ImageMagick's `policy.xml`. Allowlist formats in Pillow. Sniff magic bytes before any library touches the file.
 4. **Isolate:** run conversions with no network, a read-only filesystem, a non-root user, and hard resource limits.
 5. **Hunt:** alert on shells spawned under Ghostscript, scan upload storage for disguised PostScript, and review egress from worker hosts.

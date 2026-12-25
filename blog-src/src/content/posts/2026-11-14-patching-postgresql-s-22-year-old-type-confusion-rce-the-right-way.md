@@ -26,7 +26,7 @@ Below is how I'd run each step, with the queries and scripts I'd actually use.
 The reported facts are short:
 
 - **Vulnerability class:** type confusion
-- **Precondition:** an authenticated database user with the ability to create objects
+- **Precondition:** an authenticated database user with the ability to create objects, temporary ones included
 - **Impact:** code execution on the database host as the OS user running PostgreSQL
 - **Severity:** CVSS 8.8
 - **Age:** roughly 22 years, so it almost certainly affects every supported major version
@@ -37,7 +37,6 @@ Several things are **not** in the public summary, and you should check them in t
 
 - The exact fixed minor version for each supported major branch
 - Which object types or SQL constructs trigger the bug
-- Whether specific privileges such as `TEMPORARY` are enough to exploit it
 - The precise reason extensions need rebuilding
 
 My working assumption on that last point: the fix probably changes code that extensions compile into their own binaries, such as header macros or inline functions. Those copies don't update when you swap the server binary. I haven't confirmed that, but it fits the guidance, and it changes how you verify your work. I come back to it in Step 3.
@@ -53,7 +52,7 @@ When people see "requires authentication," they tend to lower the priority. Don'
 - **CI/CD pipelines** that hold migration credentials. If a pipeline is compromised, the attacker gets those credentials too.
 - **Clusters upgraded from before PostgreSQL 15**, where `PUBLIC` may still have `CREATE` on the `public` schema. In that case, *every* role that can log in can create objects.
 
-That last case is the one that worries me most, and I explain why in Step 4.
+That last case worries me, and so does a quieter one: temporary objects are enough to trigger this bug, and `PUBLIC` gets `TEMPORARY` on every database by default. Unless you've revoked it, any role that can connect meets the precondition, on any version. I cover both in Step 4.
 
 The result of exploitation also matters. Code running as the `postgres` OS user can read the entire data directory, bypass every row-level security policy and every `GRANT`, and access any credentials that account can reach. That includes `.pgpass` files, WAL archiving credentials for object storage, and replication secrets. In practice, this is full compromise of the database.
 
@@ -223,7 +222,9 @@ LIBDIR=$($PGCONFIG --pkglibdir)
 POSTGRES_BIN=$($PGCONFIG --bindir)/postgres
 
 echo "Server binary: $(stat -c '%y' "$POSTGRES_BIN")"
-find "$LIBDIR" -name '*.so' ! -newer "$POSTGRES_BIN" -printf '%TY-%Tm-%Td  %p\n' | sort
+# Strictly older than the server binary (files from the same package can share its timestamp)
+CUTOFF=$(( $(stat -c '%Y' "$POSTGRES_BIN") - 1 ))
+find "$LIBDIR" -name '*.so' ! -newermt "@$CUTOFF" -printf '%TY-%Tm-%Td  %p\n' | sort
 ```
 
 This catches a lot but not everything. Core contrib modules ship in the same package as the server, so they'll have new timestamps. Anything that comes from a separate package, a vendor tarball, or a `make install` someone ran two years ago will show up here.
@@ -282,7 +283,7 @@ Patching fixes this bug. Reducing `CREATE` privileges limits who can exploit the
 
 ### Audit who can create what
 
-This query lists every non-superuser login-capable role that can create objects in each non-system schema of the current database:
+This query lists every non-superuser role that can create objects in each non-system schema of the current database:
 
 ```sql
 SELECT r.rolname,
@@ -350,7 +351,7 @@ GRANT CONNECT ON DATABASE appdb TO app_rw, app_ro, app_migrator;
 GRANT TEMPORARY ON DATABASE appdb TO app_rw;  -- only if the app actually uses temp tables
 ```
 
-The advisory doesn't say whether temporary objects are enough to trigger CVE-2026-6460, so confirm that there. Either way, taking `TEMPORARY` away from roles that don't use it costs you very little.
+Don't treat the `TEMPORARY` line as optional. PostgreSQL's CVE record for CVE-2026-6460 says permission to create temporary objects is enough to trigger the bug, and taking `TEMPORARY` away from roles that don't use it costs you very little.
 
 Also note: since PostgreSQL 13, a non-superuser with `CREATE` on a database can install extensions marked **trusted**. That's another reason to keep database-level `CREATE` tightly limited.
 
@@ -379,7 +380,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app
   GRANT USAGE, SELECT ON SEQUENCES TO app_rw;
 ```
 
-Migrations run as `app_migrator`, which does `SET ROLE app_owner;` first. The running application connects as `app_rw`, so a SQL injection in your web tier no longer reaches a role that can create objects. If your ORM insists on running migrations at boot, move that into a separate job with its own credentials. That one change removes a large class of attack paths.
+Migrations run as `app_migrator`, which does `SET ROLE app_owner;` first. The running application connects as `app_rw`, so once `TEMPORARY` is revoked too, a SQL injection in your web tier no longer reaches a role that can create objects. If your ORM insists on running migrations at boot, move that into a separate job with its own credentials. That one change removes a large class of attack paths.
 
 Restrict where `app_migrator` can connect from in `pg_hba.conf`:
 
@@ -422,6 +423,7 @@ A database server rarely needs to make arbitrary outbound connections. If you ca
 PG_UID=$(id -u postgres)
 nft add table inet pgegress
 nft add chain inet pgegress out '{ type filter hook output priority 0; policy accept; }'
+nft add rule inet pgegress out meta skuid $PG_UID oifname "lo" accept
 nft add rule inet pgegress out meta skuid $PG_UID ip daddr { 10.0.0.0/8 } accept
 nft add rule inet pgegress out meta skuid $PG_UID ct state established,related accept
 nft add rule inet pgegress out meta skuid $PG_UID drop

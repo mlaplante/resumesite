@@ -28,31 +28,30 @@ Here's how we can build a Falco custom rule for this scenario.
 
 ### Step 1: Identify the System Call and Arguments
 
-The `mount` system call has several arguments, including `source`, `target`, `filesystem type`, and `flags`. We're particularly interested in the `target` argument, as a container escape often involves mounting the host's root (`/`) or other sensitive host directories.
+The `mount` system call has several arguments, including `source`, `target`, `filesystem type`, and `flags`. We're particularly interested in the `source` argument: `target` is only a path inside the container's own mount namespace, while an escape that mounts the host's root filesystem has to name the host's block device (e.g., `/dev/sda1`) as the source. One catch: `mount` from util-linux 2.39 and later uses the kernel's newer mount API, so the device name arrives through `fsconfig` instead of `mount`. Our rule has to watch both.
 
 ### Step 2: Define the Falco Rule
 
-Falco rules are defined in YAML. We'll create a new rule that looks for `mount` system calls where the target path is a sensitive host directory and the event originates from a container.
+Falco rules are defined in YAML. We'll create a new rule that looks for `mount` and `fsconfig` system calls where the source is a block device path and the event originates from a container.
 
 Let's create a file named `custom_escape_rules.yaml`:
 
 ```yaml
 # custom_escape_rules.yaml
 - rule: Possible Host Mount Container Escape
-  desc: Detects attempts to mount sensitive host directories from within a container.
-  condition: |
-    evt.type = mount and
+  desc: Detects attempts to mount a host block device from within a container.
+  # proc.name exclusions cover legitimate container runtime mounts
+  condition: >
     container.id != host and
-    (fd.target = "/" or
-     fd.target startswith "/etc" or
-     fd.target startswith "/var" or
-     fd.target startswith "/opt" or
-     fd.target startswith "/root") and
-    not proc.name in (docker, containerd, kubelet) # Exclude legitimate container runtime mounts
+    ((evt.type = mount and evt.arg.dev startswith "/dev/") or
+     (evt.type = fsconfig and evt.arg.key = source and
+      evt.arg.value_charbuf startswith "/dev/")) and
+    not proc.name startswith "runc:" and
+    not proc.name in (dockerd, containerd, kubelet)
   output: >
-    Container (ID: %container.id, Name: %container.name) attempted to mount a sensitive host directory
-    (Target: %fd.target, Source: %fd.name, Type: %fd.type) from process %proc.name (PID: %proc.pid)
-    on host %host.name.
+    Container (ID: %container.id, Name: %container.name) attempted to mount a host block device
+    (Syscall: %evt.type, Args: %evt.args) with command "%proc.cmdline" from process %proc.name (PID: %proc.pid)
+    on host %evt.hostname.
   priority: CRITICAL
   tags: [container, escape, host, mount, security]
 ```
@@ -62,11 +61,12 @@ Let's break down this rule:
 *   **`rule: Possible Host Mount Container Escape`**: A descriptive name for our rule.
 *   **`desc`**: A detailed explanation of what the rule detects.
 *   **`condition`**: This is the core logic.
-    *   `evt.type = mount`: We're looking for `mount` system calls.
     *   `container.id != host`: This is crucial. It ensures the event is happening *inside* a container, not by a process directly on the host. Falco automatically enriches events with container context.
-    *   `(fd.target = "/" or ...)`: We check if the target of the mount operation is a sensitive host path. You might expand this list based on your environment.
-    *   `not proc.name in (docker, containerd, kubelet)`: We exclude processes that are legitimate container orchestrators or runtimes, as they might perform mounts on behalf of containers. This helps reduce false positives.
-*   **`output`**: The message that Falco will generate when this rule is triggered. It includes valuable context like container ID, name, target path, and the process involved.
+    *   `evt.type = mount and evt.arg.dev startswith "/dev/"`: We're looking for `mount` system calls whose source is a block device path.
+    *   `evt.type = fsconfig and evt.arg.key = source and ...`: The same check for the newer mount API, where the device is passed as the `source` setting.
+    *   `not proc.name startswith "runc:"` and `not proc.name in (dockerd, containerd, kubelet)`: We exclude processes that are legitimate container orchestrators or runtimes, as they might perform mounts on behalf of containers. This helps reduce false positives.
+    *   What it doesn't cover: bind mounts of paths that are already visible in the container, and escapes that never mount a disk.
+*   **`output`**: The message that Falco will generate when this rule is triggered. It includes valuable context like container ID, name, the system call's arguments, and the process involved.
 *   **`priority: CRITICAL`**: Assigns a severity level, useful for alerting and incident response.
 *   **`tags`**: Helps categorize the rule.
 
@@ -78,8 +78,9 @@ If you're running Falco as a Docker container, you might mount the rules directo
 
 ```bash
 docker run -i -t --privileged \
-    -v /var/run/docker.sock:/var/run/docker.sock \
-    -v /dev:/dev \
+    -v /var/run/docker.sock:/host/var/run/docker.sock \
+    -v /proc:/host/proc:ro \
+    -v /etc:/host/etc:ro \
     -v /etc/falco/falco.yaml:/etc/falco/falco.yaml \
     -v /etc/falco/rules.d/custom_escape_rules.yaml:/etc/falco/rules.d/custom_escape_rules.yaml \
     falcosecurity/falco:latest
@@ -105,7 +106,7 @@ Now, let's simulate an escape attempt to see our rule in action.
 If Falco is running with our custom rule, you should see an alert similar to this in its output:
 
 ```
-16:04:30.123456789: Critical Container (ID: <container_id>, Name: <container_name>) attempted to mount a sensitive host directory (Target: /host_root, Source: /dev/sda1, Type: ext4) from process mount (PID: 12345) on host <hostname>.
+16:04:30.123456789: Critical Container (ID: <container_id>, Name: <container_name>) attempted to mount a host block device (Syscall: fsconfig, Args: <arguments, including /dev/sda1>) with command "mount /dev/sda1 /host_root" from process mount (PID: 12345) on host <hostname>.
 ```
 
 This alert provides immediate, actionable intelligence that a container escape attempt is underway.
@@ -123,7 +124,7 @@ This is just one example. You can extend this approach to detect other common co
 
 1.  **Start with common attack patterns:** Focus on well-known container escape techniques when crafting your initial custom rules.
 2.  **Understand system calls:** Familiarize yourself with the system calls involved in specific attack vectors. `strace` is your friend here.
-3.  **Leverage Falco's context:** Utilize fields like `container.id`, `container.name`, `proc.name`, `fd.target`, etc., to make your rules precise.
+3.  **Leverage Falco's context:** Utilize fields like `container.id`, `container.name`, `proc.name`, `fd.name`, etc., to make your rules precise.
 4.  **Minimize false positives:** Exclude legitimate activities by processes like container runtimes or known applications. Test thoroughly in a non-production environment.
 5.  **Integrate with SIEM/Alerting:** Configure Falco to send alerts to your Security Information and Event Management (SIEM) system, PagerDuty, Slack, or other alerting tools for prompt response.
 6.  **Continuous Improvement:** Threat landscapes evolve. Regularly review and update your custom rules to address new vulnerabilities and attack methods.

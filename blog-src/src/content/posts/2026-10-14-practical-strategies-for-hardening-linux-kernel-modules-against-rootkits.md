@@ -20,30 +20,33 @@ The most fundamental step is to control who can load and unload kernel modules. 
 
 The `modprobe` utility consults configuration files to determine how modules are handled. We can use these to blacklist problematic or unnecessary modules.
 
-To prevent specific modules from loading, create a file like `/etc/modprobe.d/blacklist.conf` and add entries:
+A `blacklist` line on its own only stops automatic loading through a module's device aliases; the module still loads when something asks for it by name. To stop that too, pair it with an `install` line. Create a file like `/etc/modprobe.d/blacklist.conf` and add entries:
 
 ```
 # /etc/modprobe.d/blacklist.conf
 blacklist usb-storage
+install usb-storage /bin/true
 blacklist firewire-core
+install firewire-core /bin/true
 install cramfs /bin/true # Prevent loading and always succeed with /bin/true
 ```
 
-The `install` directive is particularly clever: it tells `modprobe` to execute a command instead of loading the module. By pointing it to `/bin/true`, we effectively prevent the module from ever loading while still making `modprobe` happy.
+The `install` directive is particularly clever: it tells `modprobe` to execute a command instead of loading the module. By pointing it to `/bin/true`, we stop `modprobe` from loading the module while still making `modprobe` happy. It isn't a barrier to an attacker with root, who can use `insmod` or `modprobe --ignore-install` instead.
 
 ### Kernel Parameters
 
 At boot time, you can instruct the kernel to prevent module loading entirely. This is generally too restrictive for most production systems but invaluable for hardened appliances or dedicated servers where no kernel modules are expected to be loaded after boot.
 
-Add `modprobe.blacklist=ALL` to your kernel boot parameters (e.g., in GRUB's configuration).
+Add `nomodule` to your kernel boot parameters (e.g., in GRUB's configuration). Everything the machine needs to boot must then be built into the kernel, because modules in the initramfs won't load either.
 
 For a slightly less draconian approach, you can set `kernel.modules_disabled=1` via `sysctl`. This prevents *further* module loading after the system has booted. Modules loaded during the initial boot process will remain.
 
 ```bash
-# To disable after boot (temporary)
+# To disable after boot (one-way: only a reboot turns it back on)
 sudo sysctl kernel.modules_disabled=1
 
-# To make persistent across reboots
+# To make persistent across reboots. systemd applies this file early in boot, so any
+# driver not loaded by then (network cards included) stays blocked: test with console access.
 echo "kernel.modules_disabled=1" | sudo tee /etc/sysctl.d/99-disable-modules.conf
 sudo sysctl -p /etc/sysctl.d/99-disable-modules.conf
 ```
@@ -52,7 +55,7 @@ sudo sysctl -p /etc/sysctl.d/99-disable-modules.conf
 
 ## 2. Enforce Module Signature Verification
 
-Linux kernel 4.4 and later introduced robust support for cryptographically signing kernel modules. This ensures that only modules signed with a trusted key can be loaded, preventing an attacker from loading their malicious, unsigned module.
+Linux kernel 3.7 introduced support for cryptographically signing kernel modules. This ensures that only modules signed with a trusted key can be loaded, preventing an attacker from loading their malicious, unsigned module.
 
 ### How it Works
 
@@ -75,7 +78,7 @@ openssl req -new -nodes -utf8 -sha512 -days 36500 -batch -x509 \
     -out kernel_signing_cert.pem -subj "/CN=Kernel Module Signing Key"
 ```
 
-Place these keys in a secure location (e.g., `/usr/src/linux-headers-$(uname -r)/certs/`).
+Keep the private key off the systems you're protecting and out of the kernel source and header trees: an attacker with root who finds it can sign their own module. The kernel also has to trust the certificate, for example by setting `CONFIG_SYSTEM_TRUSTED_KEYS` to its PEM file when you build the kernel.
 
 When building modules (either your own or a custom kernel), ensure the build system uses these keys. For out-of-tree modules, you might use:
 
@@ -104,8 +107,8 @@ clean:
 Finally, to enforce signature checking at runtime, add `module.sig_enforce=1` to your kernel boot parameters.
 
 ```bash
-# Check current enforcement status (0 = disabled, 1 = enforcing)
-cat /proc/sys/kernel/module_sig_enforce
+# Check current enforcement status (N = disabled, Y = enforcing)
+cat /sys/module/module/parameters/sig_enforce
 ```
 
 **Actionable Takeaway:** Implement kernel module signature verification. This is a powerful preventative control against unauthorized kernel code execution.
@@ -120,27 +123,25 @@ Both SELinux and AppArmor can define policies that restrict which processes can 
 
 **SELinux Example:**
 
-A basic SELinux policy might prevent an unconfined user from loading modules:
+On systems built on the SELinux reference policy, such as Fedora and RHEL, one boolean removes module loading from every domain that has it, `unconfined_t` included:
 
 ```selinux
-# Example policy snippet (simplified)
-# Deny unconfined_t from loading kernel modules
-deny unconfined_t module_load_t:module load;
+# Disable kernel module loading for all domains until the next reboot
+setsebool secure_mode_insmod on
 ```
 
-This requires a deep understanding of SELinux policy writing, but it demonstrates the capability. By default, `modprobe` often runs in a context that allows module loading, so you'd need to craft a policy that specifically restricts *unauthorized* module loading attempts.
+This blocks every load, so set it once the modules you need are in, and remember that root in an unconfined domain can normally switch the boolean back. By default, `modprobe` often runs in a context that allows module loading, so restricting only *unauthorized* attempts means writing your own policy, which requires a deep understanding of SELinux.
 
 **AppArmor Example:**
 
-AppArmor profiles can similarly restrict access to `modprobe` or specific module files.
+AppArmor profiles can similarly deny a confined program the `sys_module` capability, which the kernel requires for loading and unloading modules.
 
 ```apparmor
-# /etc/apparmor.d/usr.sbin.modprobe (example snippet)
-# This profile would define what modprobe is allowed to do.
-# You could restrict it further for specific scenarios.
-/usr/sbin/modprobe {
+# /etc/apparmor.d/usr.sbin.mydaemon (example snippet)
+# Stops this service from loading kernel modules, even when it runs as root.
+/usr/sbin/mydaemon {
   # ... other rules
-  deny @{PROC}/sys/kernel/modules_disabled rw, # Prevent tampering with this sysctl
+  deny capability sys_module,
   # ...
 }
 ```
@@ -155,11 +156,11 @@ Modern kernels offer several features designed to make rootkits harder to implem
 
 KASLR randomizes the base address of the kernel in memory at boot. This makes it significantly harder for rootkits to reliably locate and hook kernel functions, as their addresses change with every reboot.
 
-Ensure `CONFIG_KASLR=y` is enabled in your kernel configuration. It's typically enabled by default in most distributions.
+Ensure `CONFIG_RANDOMIZE_BASE=y` is enabled in your kernel configuration. It's typically enabled by default in most distributions.
 
 ```bash
-# Check if KASLR is enabled
-# Look for 'kaslr' in the kernel command line
+# KASLR is on by default when built in; make sure nothing has turned it off
+# Look for 'nokaslr' in the kernel command line: if it's there, KASLR is disabled
 cat /proc/cmdline
 ```
 
@@ -182,11 +183,11 @@ The Linux Audit System (`auditd`) can be configured to log attempts to load or u
 -w /sbin/insmod -p x -k module_loading
 -w /sbin/rmmod -p x -k module_loading
 -w /sbin/modprobe -p x -k module_loading
--a always,exit -F arch=b64 -S init_module -S delete_module -k module_loading
--a always,exit -F arch=b32 -S init_module -S delete_module -k module_loading
+-a always,exit -F arch=b64 -S init_module -S finit_module -S delete_module -k module_loading
+-a always,exit -F arch=b32 -S init_module -S finit_module -S delete_module -k module_loading
 ```
 
-This configuration logs executions of `insmod`, `rmmod`, `modprobe`, and direct `init_module`/`delete_module` syscalls. Monitor these logs for suspicious activity.
+This configuration logs executions of `insmod`, `rmmod`, `modprobe`, and direct `init_module`/`finit_module`/`delete_module` syscalls. Monitor these logs for suspicious activity.
 
 ### Integrity Monitoring (e.g., AIDE, OSSEC)
 
@@ -195,24 +196,36 @@ File integrity monitoring (FIM) tools like AIDE or OSSEC can track changes to `/
 ```bash
 # Example AIDE configuration snippet
 # /etc/aide/aide.conf
+normal = p+i+n+u+g+s+m+c+sha256
 /boot normal
 /lib/modules normal
 ```
 
 ### eBPF for Deep Visibility
 
-eBPF (extended Berkeley Packet Filter) offers unparalleled visibility into kernel operations without modifying the kernel itself. You can write eBPF programs to monitor `init_module` and `delete_module` syscalls, potentially logging more context or even preventing specific loads in real-time.
+eBPF (extended Berkeley Packet Filter) offers unparalleled visibility into kernel operations without modifying the kernel itself. You can write eBPF programs to monitor the `init_module`, `finit_module`, and `delete_module` syscalls, potentially logging more context. Preventing specific loads in real time takes a BPF LSM program; a syscall tracepoint like the one below can only observe.
 
 ```c
 // Example eBPF program (simplified) to trace module load/unload
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
+#define TASK_COMM_LEN 16
+
 SEC("tracepoint/syscalls/sys_enter_init_module")
 int bpf_sys_enter_init_module(void *ctx) {
     char comm[TASK_COMM_LEN];
     bpf_get_current_comm(&comm, sizeof(comm));
     bpf_printk("init_module called by process: %s\n", comm);
+    return 0;
+}
+
+// modprobe and insmod normally use finit_module
+SEC("tracepoint/syscalls/sys_enter_finit_module")
+int bpf_sys_enter_finit_module(void *ctx) {
+    char comm[TASK_COMM_LEN];
+    bpf_get_current_comm(&comm, sizeof(comm));
+    bpf_printk("finit_module called by process: %s\n", comm);
     return 0;
 }
 
@@ -227,7 +240,7 @@ int bpf_sys_enter_delete_module(void *ctx) {
 char LICENSE[] SEC("license") = "GPL";
 ```
 
-This eBPF program, when loaded, would print messages to the kernel trace pipe whenever `init_module` or `delete_module` syscalls are made, including the calling process. More advanced programs could inspect module parameters, check signatures, or integrate with other security tools.
+This eBPF program, when loaded, would print messages to the kernel trace pipe whenever `init_module`, `finit_module`, or `delete_module` syscalls are made, including the calling process. More advanced programs could inspect module parameters, check signatures, or integrate with other security tools.
 
 **Actionable Takeaway:** Implement robust audit logging for module operations. Use FIM tools for critical kernel directories. Explore eBPF for deep, real-time kernel monitoring.
 

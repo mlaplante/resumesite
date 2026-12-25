@@ -120,6 +120,7 @@ The fix is version **9.3.0.35057**. Getting there safely looks like this:
 
    ```sql
    -- Adjust the database name to match your deployment
+   -- On SQL Server Express, remove COMPRESSION: that edition doesn't support it
    BACKUP DATABASE [VSPC] 
    TO DISK = N'D:\Backups\VSPC_pre_9.3.0.35057.bak'
    WITH COPY_ONLY, COMPRESSION, CHECKSUM, STATS = 10;
@@ -201,7 +202,7 @@ $findings | Sort-Object Created -Descending |
 
 How to triage the output:
 
-- **Script files (`.aspx`, `.ashx`, `.ps1`) aren't Authenticode-signed**, so judge them by location and timing. A lone `.aspx` with a random name, created on a date with no corresponding upgrade, is a strong lead.
+- **ASP.NET files (`.aspx`, `.ashx`) aren't Authenticode-signed**, so judge them by location and timing. `.ps1` files can be signed, so check their signature too. A lone `.aspx` with a random name, created on a date with no corresponding upgrade, is a strong lead.
 - **Binaries (`.dll`, `.exe`) in Veeam paths should be signed by Veeam.** Anything `NotSigned` or signed by someone else needs an explanation.
 - **Correlate timestamps against your change records.** Legitimate upgrades write many files at once. A single file written at 03:12 on a Sunday is a different story.
 - **Be aware of timestomping.** If an attacker could write files, they could also alter timestamps. Use EDR file-creation telemetry or MFT analysis where possible, since those sources are much harder to fake than `CreationTime`.
@@ -257,6 +258,8 @@ DeviceFileEvents
           InitiatingProcessFileName, InitiatingProcessCommandLine
 | order by Timestamp desc
 ```
+
+**Check how far back your data goes.** Defender advanced hunting keeps 30 days of native data by default, so `ago(180d)` won't reach August unless your tenant has longer retention or you keep these tables in Microsoft Sentinel. An empty result is not proof of a clean 180 days.
 
 Expect some noise. Veeam components legitimately launch PowerShell for certain operations, and your installer exclusions may need tuning. **Baseline first**: run the query over a known-clean period, record the normal parent/child pairs, and then exclude those specific command lines. Don't exclude whole binaries.
 

@@ -194,6 +194,11 @@ curl -fsSLO "${BASE}/${PRODUCT}_${VERSION}_linux_amd64.zip"
 
 gpg --verify "${PRODUCT}_${VERSION}_SHA256SUMS.sig" "${PRODUCT}_${VERSION}_SHA256SUMS"
 sha256sum --ignore-missing -c "${PRODUCT}_${VERSION}_SHA256SUMS"
+
+# So far this only proves the zip you just downloaded is good.
+# If you installed from the zip, these two hashes should match:
+unzip -p "${PRODUCT}_${VERSION}_linux_amd64.zip" "$PRODUCT" | sha256sum
+sha256sum "$(command -v "$PRODUCT")"
 ```
 
 ### The Important Caveat
@@ -211,7 +216,7 @@ Check whether any lock file hashes changed recently:
 
 ```bash
 # Every lock-file change in the last 30 days, across the repo
-git log --since="30 days ago" -p -- '**/.terraform.lock.hcl' | grep -E '^[+-]\s+"(h1|zh):'
+git log --since="30 days ago" -p -- ':(glob)**/.terraform.lock.hcl' | grep -E '^[+-]\s+"(h1|zh):'
 ```
 
 An unexpected hash change for a version that *didn't* change is a serious red flag. Investigate it before doing anything else.

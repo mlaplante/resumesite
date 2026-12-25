@@ -168,13 +168,15 @@ Sometimes there's a frozen release, a vendor-controlled codebase, or a site nobo
 
 ```nginx
 # nginx — deny Drupal installer/update scripts on production
-location ~* ^/core/(install|rebuild|authorize)\.php$ {
+# Put these above your general PHP location: nginx uses the first regex that matches
+location ~* ^/core/(install|rebuild|authorize)\.php(/|$) {
     deny all;
     return 404;
 }
-location = /update.php {
+location ~ ^/update\.php(/|$) {
     allow 10.0.0.0/8;   # admin network only
     deny all;
+    # repeat your site's fastcgi_pass and fastcgi_param/include lines here
 }
 ```
 
@@ -191,7 +193,7 @@ location = /update.php {
 # Example: code owned by deploy user, web server can only read
 chown -R deploy:www-data /var/www/example-site
 find /var/www/example-site -type d -exec chmod 750 {} \;
-find /var/www/example-site -type f -exec chmod 640 {} \;
+find /var/www/example-site -type f -exec chmod u=rwX,g=rX,o= {} \;   # 640, but X keeps vendor/bin/drush executable
 # Writable exceptions
 chown -R www-data:www-data /var/www/example-site/web/sites/default/files
 chmod 444 /var/www/example-site/web/sites/default/settings.php
@@ -256,11 +258,13 @@ git status --porcelain --ignored | grep -v 'sites/default/files'
 git diff --stat
 ```
 
-If the deployed tree isn't a Git checkout, build a pristine copy of the same release from your repo or via `composer install` in a clean directory. Then diff the two:
+Git doesn't compare ignored files. If your repo ignores `vendor/` and `web/core/`, they show up only as a single `!!` line each, whether or not someone changed a file inside. For those directories, or if the deployed tree isn't a Git checkout, build a pristine copy of the same release from your repo or via `composer install` in a clean directory. Then diff the two:
 
 ```bash
+# Compare the whole project so vendor/ is included.
+# settings*.php is skipped here, so read it by hand.
 diff -rq --exclude='files' --exclude='settings*.php' \
-  /tmp/pristine/web /var/www/example-site/web
+  /tmp/pristine /var/www/example-site
 ```
 
 Any core or vendor file that differs from pristine is guilty until proven innocent.
@@ -296,7 +300,7 @@ vendor/bin/drush sql:query "SELECT name, mail, FROM_UNIXTIME(created) FROM users
 vendor/bin/drush config:status
 
 # Recent watchdog entries, if dblog is enabled
-vendor/bin/drush watchdog:show --count=200 --severity=Warning
+vendor/bin/drush watchdog:show --count=200
 ```
 
 Pay particular attention to config changes that enable PHP-capable text formats, new modules you didn't install, or altered `system.site` and `user.settings`, such as registration suddenly open to visitors without approval.
@@ -314,7 +318,7 @@ ls -la /var/spool/cron/crontabs/ /etc/cron.d/
 ps -eo user,pid,ppid,lstart,cmd | awk '$1=="www-data"' | grep -vE 'php-fpm|apache2|nginx'
 
 # Outbound connections from the web user — reverse shells, miners, C2
-sudo ss -tunp | grep -E 'www-data|php'
+sudo ss -tunpe | grep -w "uid:$(id -u www-data)"
 
 # Writable temp dirs are common staging grounds
 ls -la /tmp /var/tmp /dev/shm
@@ -347,7 +351,7 @@ If you confirm compromise:
 
 1. **Preserve evidence first.** Snapshot the VM or volume, and copy logs off-host before you start cleaning.
 2. **Rebuild, don't repair.** Deploy a fresh, patched codebase from source control onto a clean host or image. Treat the compromised filesystem as untrusted.
-3. **Rotate every secret the web user could read.** That includes database credentials, the `$settings['hash_salt']` value in `settings.php` (rotating it invalidates existing sessions and one-time login links), API keys, SMTP credentials, and cloud credentials in environment variables or instance metadata.
+3. **Rotate every secret the web user could read.** That includes database credentials, the `$settings['hash_salt']` value in `settings.php` (rotating it invalidates one-time login links but not existing sessions, so also empty the `sessions` table to log everyone out), API keys, SMTP credentials, and cloud credentials in environment variables or instance metadata.
 4. **Audit and reset users.** Remove unknown accounts, force password resets for admins, and review role assignments.
 5. **Scope lateral movement.** What else could that host reach? Shared database servers, internal APIs, and metadata endpoints are all fair game for an attacker with a shell.
 6. **Check your legal and notification obligations** if the site held personal data.

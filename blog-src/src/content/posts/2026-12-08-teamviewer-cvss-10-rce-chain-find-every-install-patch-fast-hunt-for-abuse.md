@@ -307,7 +307,7 @@ Some systems can't take an update on short notice. Production-floor machines, me
 </FilePathRule>
 ```
 
-Pair that with a publisher rule that allows the signed, centrally-deployed build from `%PROGRAMFILES%`. That way you get one sanctioned TeamViewer instead of a dozen unknown ones.
+Pair that with a path rule that allows the centrally-deployed build under `%PROGRAMFILES%\TeamViewer\*`. A publisher rule matches the signature and file details, not the location, so it would also allow a signed portable copy. That way you get one sanctioned TeamViewer instead of a dozen unknown ones.
 
 ---
 
@@ -368,8 +368,12 @@ level: high
 **Linux equivalent (auditd):** watch for `execve` calls whose parent is `teamviewerd`:
 
 ```bash
-ausearch -m EXECVE -ts recent -i | grep -B2 -A2 teamviewerd
+for pid in $(pgrep teamviewerd); do
+  ausearch -sc execve -pp "$pid" -ts this-month -i
+done
 ```
+
+This needs an audit rule that already logs `execve`, and it only finds children of the `teamviewerd` process that is running now.
 
 ### Hunt 2: Reconcile TeamViewer's Own Connection Logs
 
@@ -381,8 +385,10 @@ TeamViewer keeps local logs that make excellent ground truth. On Windows, check 
 Collect these fleet-wide and reconcile them against your sanctioned support activity:
 
 ```powershell
-$log = Join-Path ${env:ProgramFiles} 'TeamViewer\Connections_incoming.txt'
-if (Test-Path $log) {
+$log = @(${env:ProgramFiles}, ${env:ProgramFiles(x86)}) | Where-Object { $_ } |
+    ForEach-Object { Join-Path $_ 'TeamViewer\Connections_incoming.txt' } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($log) {
     Get-Content $log | ForEach-Object {
         $f = $_ -split "`t"
         [pscustomobject]@{

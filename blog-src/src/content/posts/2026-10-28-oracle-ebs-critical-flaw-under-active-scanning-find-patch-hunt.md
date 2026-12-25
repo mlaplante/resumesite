@@ -79,8 +79,11 @@ If you run an external-tier reverse proxy, allow-list only the URL paths you nee
 
 ```nginx
 # nginx example: only permit explicitly required EBS paths externally
-map $request_uri $ebs_allowed {
+# Match the normalized $uri, not $request_uri: the raw form lets
+# /OA_HTML/cabo/../<anything> through
+map "$uri?$args" $ebs_allowed {
     default                                   0;
+    "~\.\.;"                                  0;  # path-parameter traversal (/..;/)
     ~^/OA_HTML/AppsLocalLogin\.jsp            1;
     ~^/OA_HTML/OA\.jsp\?page=/oracle/apps/pos 1;  # example: supplier portal
     ~^/OA_HTML/cabo/                          1;  # static assets
@@ -118,12 +121,16 @@ The operational flow differs by release, so here is the general shape.
 # Verify the patch edition is healthy before starting
 adop -status
 
+# Start a new patching cycle (creates the patch edition)
+adop phase=prepare
+
 # Apply to the patch edition (patch number from Oracle's advisory)
 adop phase=apply patches=<PATCH_NUMBER_FROM_ORACLE_ADVISORY>
 
 # Then finalize, cutover, cleanup per your standard cycle
 adop phase=finalize
 adop phase=cutover
+. /u01/oracle/EBSPROD/EBSapps.env run   # the run file system has switched
 adop phase=cleanup
 ```
 
@@ -134,11 +141,13 @@ Before kicking this off, check whether a previous adop cycle is still open. Star
 Don't trust the console output alone. Verify in the database:
 
 ```sql
--- Confirm the bug/patch is recorded as applied
-SELECT bug_number, creation_date, last_update_date
-FROM   ad_bugs
-WHERE  bug_number = '<PATCH_NUMBER_FROM_ORACLE_ADVISORY>';
+-- EXPLICIT = applied; NOT APPLIED = not applied, or the cycle was aborted
+-- -1 suits a single application tier; otherwise pass the APPL_TOP ID
+SELECT ad_patch.is_patch_applied('R12', -1, <PATCH_NUMBER_FROM_ORACLE_ADVISORY>) AS patch_status
+FROM   dual;
 ```
+
+On 12.2, don't use `ad_bugs` for this check. It can keep a row for a patch whose cycle was later aborted.
 
 Also inventory the patch history from the application tier, and record the result in your change ticket so audit has a clean artifact:
 
@@ -252,7 +261,7 @@ If you run EDR or auditd, make this a standing detection. An auditd rule to log 
 
 ```bash
 # Review what the app owner executed recently
-ausearch -k ebs_exec -ts this-week | aureport -x --summary
+ausearch -k ebs_exec -ts this-week --raw | aureport -x --summary
 ```
 
 **New or modified files in web-served directories.** Web shells are a staple of post-exploitation. Look for recently created or changed JSP and script files under the web roots:
@@ -329,7 +338,7 @@ Then follow your incident response plan. An EBS compromise commonly implies expo
 - Schedule emergency change windows for exposed instances
 
 **Day 2–3**
-- Apply the patch (internet-facing first), verify in `ad_bugs`, and re-scan
+- Apply the patch (internet-facing first), verify with `ad_patch.is_patch_applied`, and re-scan
 - Rotate credentials for service accounts if you found anything suspicious
 - Add durable detections: app-server-spawns-shell, new JSPs, new privileged EBS users
 - Document findings, including clean results, for your risk and audit teams
@@ -339,7 +348,7 @@ Then follow your incident response plan. An EBS compromise commonly implies expo
 1. **Patch-to-probe time is now measured in days.** For critical flaws in internet-facing enterprise apps, your emergency change process needs to be real, not aspirational.
 2. **Exposure reduction is your fastest control.** Removing EBS from direct internet reachability beats any signature or path rule.
 3. **Patching isn't the end.** Hunt for exploitation across the window before you patched, using behaviors that don't depend on knowing the exploit.
-4. **Verify, don't assume.** Check `ad_bugs`, re-scan, and confirm your scanner actually has a check for this CVE.
+4. **Verify, don't assume.** Check `ad_patch.is_patch_applied`, re-scan, and confirm your scanner actually has a check for this CVE.
 5. **Defer to the vendor for specifics.** Affected versions, patch IDs, and workarounds belong in Oracle's advisory. Pull them from there and record them in your change ticket.
 
 If you take only one action today, find out whether any EBS instance is reachable from the internet and who owns it. Every other step depends on that answer.

@@ -25,7 +25,7 @@ Reproducibility fails in boring ways. The usual suspects are:
 - Absolute build paths baked into binaries
 - Unpinned dependencies and base images
 - Locale, timezone, and umask differences
-- Random identifiers, such as Go build IDs or Python bytecode hashes
+- Embedded identifiers that vary with the build, such as Go build IDs or the source timestamps in Python bytecode files
 
 Start with a Go service as a concrete example:
 
@@ -220,6 +220,7 @@ cosign verify-attestation \
   --type slsaprovenance \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/slsa-framework/slsa-github-generator/' \
+  --certificate-github-workflow-repository example-org/example-svc \
   registry.example.com/svc@sha256:<digest>
 ```
 

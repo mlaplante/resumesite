@@ -43,20 +43,22 @@ Run this from a host outside your network, such as a cheap VPS or a scanning ser
 ```bash
 # wan-targets.txt: public IPv4 and global IPv6 addresses of your routers
 nmap -Pn -sT -p 80,443,8080,8443 \
-  --script http-title,ssl-cert \
+  --script http-headers,ssl-cert \
+  --script-args http-headers.path=/cgi-bin/luci/,http-headers.useget=1 \
   -iL wan-targets.txt -oA wan-luci-scan
 
-# Quick filter for LuCI fingerprints
-grep -i -B6 "luci" wan-luci-scan.nmap
+# Quick filter: LuCI's login page sends an X-LuCI-Login-Required header
+grep -i -B15 "x-luci" wan-luci-scan.nmap
 ```
 
 For IPv6 targets, run a second pass with `-6`. For a fast spot check without nmap:
 
 ```bash
 for ip in $(cat wan-targets.txt); do
+  case "$ip" in *:*) host="[$ip]" ;; *) host="$ip" ;; esac   # IPv6 needs brackets
   for scheme in http https; do
-    if curl -sk -m 5 "$scheme://$ip/cgi-bin/luci" | grep -qi "luci"; then
-      echo "EXPOSED: $scheme://$ip"
+    if curl -sk -m 5 "$scheme://$host/cgi-bin/luci" | grep -qi "luci"; then
+      echo "EXPOSED: $scheme://$host"
     fi
   done
 done
@@ -77,7 +79,7 @@ for ip in $ROUTER_IPS; do
 done
 ```
 
-On a properly configured guest or IoT zone, every one of those requests should time out or be refused. Getting an HTTP 200 or a redirect from a guest network means that network can reach a pre-auth root shell on your router.
+On a properly configured guest or IoT zone, every one of those requests should time out or be refused, which the script prints as `HTTP 000`. Any other code from a guest network, including the `403` that LuCI sends with its login page, means that network can reach a pre-auth root shell on your router.
 
 ### On the Device Itself
 
@@ -91,7 +93,7 @@ uci show uhttpd | grep listen
 uci show firewall | grep -E "\.(name|input|forward)="
 
 # Any rules or redirects touching 80/443?
-uci show firewall | grep -E "(dest_port|src_dport)='?[^']*\b(80|443)\b"
+uci show firewall | grep -E "(dest_port|src_dport)=(.*[^0-9])?(80|443)([^0-9]|$)"
 
 # What fw4 is actually enforcing (OpenWrt 22.03+ uses nftables)
 nft list chain inet fw4 input_wan
@@ -307,7 +309,7 @@ done
 
 ```bash
 # Upstream DNS servers changed?
-grep -E "dhcp\..*\.server=|option server" uci-export.txt
+grep -E "(list|option) (server|address|dns|dhcp_option) " uci-export.txt
 # Port forwards or rules you didn't create?
 grep -A8 "config redirect" uci-export.txt
 ```

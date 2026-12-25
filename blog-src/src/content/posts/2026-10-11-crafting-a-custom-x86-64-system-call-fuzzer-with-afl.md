@@ -84,33 +84,23 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-#ifdef __AFL_HAVE_MANUAL_INIT
+#ifdef __AFL_HAVE_MANUAL_CONTROL
     __AFL_INIT();
 #endif
 
-    unsigned char *buf = NULL;
-    size_t len = 0;
-
-    // AFL++ typically reads from stdin, but for manual testing, we can simulate
-    // In a real AFL++ run, __AFL_FUZZ_TESTCASE_LEN is defined and buf points to fuzzed data.
-    // For simplicity, we'll assume a file input here for demonstration
-    // In AFL++ context, this would be `read(__AFL_FUZZ_STDIN_FD, buf, len);`
-    // or using `__AFL_FUZZ_TESTCASE_BUF` directly.
-    if (read(STDIN_FILENO, &buf, &len) == -1) { // Placeholder for AFL++ input
-        // In a real AFL++ setup, this part is handled by the AFL++ runtime.
-        // For testing outside AFL++, you'd load a test case from a file.
-        fprintf(stderr, "Error reading fuzzed input (or AFL++ not active).\n");
-        // Example for manual test:
-        // char test_data[] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Syscall 1 (write)
-        //                     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // fd=1 (stdout)
-        //                     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // ptr to data_buffer
-        //                     0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // count=5
-        //                     'H', 'e', 'l', 'l', 'o' // Data for write
-        //                     };
-        // buf = test_data;
-        // len = sizeof(test_data);
+    // Read one test case. afl-fuzz delivers it on stdin by default.
+    // (For faster shared-memory input, see __AFL_FUZZ_INIT(), __AFL_FUZZ_TESTCASE_BUF
+    // and __AFL_FUZZ_TESTCASE_LEN in the AFL++ persistent mode docs.)
+    // Each record is 56 bytes: seven 8-byte little-endian values, the syscall
+    // number followed by its six arguments.
+    static unsigned char input[65536];
+    ssize_t n = read(STDIN_FILENO, input, sizeof(input));
+    if (n < 0) {
+        perror("read");
         return 1;
     }
+    unsigned char *buf = input;
+    size_t len = (size_t)n;
 
     const unsigned char* current_input_ptr = buf;
     size_t remaining_len = len;
@@ -178,27 +168,28 @@ int main(int argc, char **argv) {
     *   **File Descriptors:** Syscalls like `read`, `write`, `close` operate on file descriptors. The fuzzer needs to manage these: opening files, passing the returned FDs to subsequent calls, and closing them. This often requires maintaining a "state" or "context" for the fuzzer.
     *   **Flags/Enums:** These are often bitmasks or specific integer values. The fuzzer should prioritize known valid values but also inject invalid ones to test error handling.
 *   **Error Handling:** While the harness itself shouldn't crash, it should log or ignore expected syscall errors (e.g., `EPERM`, `EINVAL`) unless they indicate a deeper issue. The goal is to find *unexpected* crashes or hangs.
-*   **Resource Management:** Syscalls can open files, allocate memory, create processes. The fuzzer must ensure these resources are eventually cleaned up to avoid starving the system or causing false positives. This often means running the harness in a sandbox (e.g., `chroot`, `unshare`, or a VM) or carefully tracking resources.
+*   **Resource Management:** Syscalls can open files, allocate memory, create processes. The fuzzer must ensure these resources are eventually cleaned up to avoid starving the system or causing false positives. Run the harness in a disposable VM. `chroot` and `unshare` still share the host's kernel, which is the very thing being fuzzed, so a kernel bug (or a random `kill` or `reboot` call that is allowed through) hits the host.
 *   **Stateful Fuzzing:** Many vulnerabilities arise from sequences of syscalls. A simple "stateless" fuzzer (like the one above) might miss these. A "stateful" fuzzer would track open file descriptors, allocated memory regions, process IDs, etc., and use these in subsequent fuzzed syscall arguments.
 
 ## Compiling and Fuzzing with AFL++
 
 1.  **Install AFL++:** Follow the instructions on the AFL++ GitHub page.
-2.  **Compile the harness:** Use the `afl-clang-fast` or `afl-gcc-fast` compiler wrappers provided by AFL++. These wrappers instrument your code for coverage tracking.
+2.  **Compile the harness:** Use the `afl-clang-fast` or `afl-gcc-fast` compiler wrappers provided by AFL++. These wrappers instrument the harness for coverage tracking. They don't instrument the kernel, so AFL++ sees new paths in your parser and not in the syscalls it triggers. For kernel coverage you need a kernel built with `CONFIG_KCOV=y` and extra code to feed that data to the fuzzer, which is what Syzkaller does.
 
     ```bash
     afl-clang-fast -o syscall_fuzzer syscall_fuzzer.c
     ```
 
 3.  **Prepare initial seeds:** AFL++ needs some starting inputs. For syscall fuzzing, these could be:
-    *   Empty files.
+    *   A single harmless record, such as one `getpid` call. (AFL++ skips empty files.)
     *   Files containing a few valid, basic syscall sequences (e.g., `open`, `write`, `close`).
     *   Files containing random bytes.
 
     Create a directory for seeds:
     ```bash
     mkdir in
-    echo -n "" > in/empty.bin
+    # One 56-byte record: getpid (39 = 0x27) with six zero arguments
+    { printf '\x27'; head -c 55 /dev/zero; } > in/getpid.bin
     # Example: a minimal open/close sequence (needs more sophisticated encoding)
     # echo -ne "\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00..." > in/open_close.bin
     ```
@@ -213,12 +204,12 @@ int main(int argc, char **argv) {
 
 ## Interpreting Results
 
-AFL++ will report crashes in the `out/crashes` directory and hangs in `out/hangs`.
-*   **Crashes:** These are the gold standard. A crash indicates a kernel panic, an oops, or an unhandled exception triggered by your fuzzed syscall sequence. You'll get a unique test case that caused the crash.
+AFL++ will report crashes in the `out/default/crashes` directory and hangs in `out/default/hangs`.
+*   **Crashes:** AFL++ saves a crash when the *harness process* dies from a fatal signal. Many of these will be harness artifacts, such as a fuzzed syscall that unmaps or overwrites the harness's own memory. A kernel oops can kill the harness and show up here too, but a full kernel panic takes AFL++ down with it, so watch the VM's serial console and keep `out` on storage that survives a crash.
 *   **Hangs:** These indicate that your program (and potentially the kernel) became unresponsive. This can be a denial-of-service vector.
 
 When a crash is found:
-1.  **Reproduce:** Use `afl-replay` or simply run your fuzzer executable with the crashing input: `./syscall_fuzzer < out/crashes/<id>`.
+1.  **Reproduce:** Run your fuzzer executable with the crashing input: `./syscall_fuzzer < out/default/crashes/<id>`.
 2.  **Analyze:** Use `gdb` with kernel debugging symbols, `crash` utility, or `perf` to pinpoint the exact location and cause of the crash. This often involves looking at the stack trace and register values at the point of failure.
 3.  **Kernel Logs:** Check `dmesg` for kernel messages, oops reports, or panics.
 
@@ -227,7 +218,7 @@ When a crash is found:
 *   **Syscall Whitelisting/Blacklisting:** Focus on specific syscalls known to be complex or less tested.
 *   **Argument Type Inference:** Develop a more intelligent input parser that understands argument types (e.g., `int`, `char*`, `struct`).
 *   **State Management:** Track opened file descriptors, allocated memory, process IDs, etc., and feed these back into subsequent fuzzed syscall arguments. This is crucial for finding deeper, multi-syscall vulnerabilities.
-*   **Environment Setup:** Use `unshare` to isolate the fuzzer from the host system, creating a fresh namespace for each execution. This helps avoid global state pollution and ensures consistent test environments.
+*   **Environment Setup:** Inside the test VM, use `unshare` to give each execution a fresh set of namespaces. This helps avoid global state pollution and keeps test environments consistent. It doesn't protect the kernel underneath, which every namespace shares.
 *   **Kernel Modules:** Fuzzing custom kernel modules by calling their `ioctl` interfaces can be highly effective.
 *   **Syzkaller:** For truly comprehensive kernel syscall fuzzing, consider tools like Google's Syzkaller. It's a much more sophisticated and mature solution that handles many of the complexities we've discussed. However, understanding how to build a custom fuzzer with AFL++ provides invaluable insight into the underlying mechanisms.
 

@@ -31,7 +31,7 @@ Expressway is usually deployed as a pair:
 - **Expressway-E** sits in the DMZ and faces the internet. It handles Mobile and Remote Access (MRA), B2B calling, and similar services.
 - **Expressway-C** sits on the internal network. It holds a traversal zone relationship with the E and talks to Unified CM, IM&P, and other collaboration infrastructure.
 
-By design, the Expressway-E must be reachable from the internet, and it has a trusted path inward. An attacker who controls an Expressway-E holds a pre-authorized pivot point. It's a DMZ host that the internal firewall already expects to talk to the inside.
+By design, the Expressway-E must be reachable from the internet, and it shares a trusted session with the inside: the Expressway-C opens the traversal connection outbound to it. An attacker who controls an Expressway-E sits on the far end of that session. It's a DMZ host that your internal Expressway-C already trusts.
 
 Collaboration appliances also tend to be owned by the voice/UC team rather than the infrastructure or security team. In my experience, that means they're often missing from vulnerability scanner scope, EDR coverage, and centralized logging. Assume that applies to yours until you prove otherwise.
 
@@ -94,8 +94,8 @@ def probe(host: str, port: int) -> dict | None:
                 der = tls.getpeercert(binary_form=True)
                 result["tls_version"] = tls.version()
                 result["cert_der_len"] = len(der)
-                # Parse subject/issuer via a second handshake with verification off
-                # but cert decoding on; fall back gracefully if unavailable.
+                # Keep a short PEM prefix as a comparison marker. It does not decode
+                # the subject or issuer; use openssl x509 on the full cert for that.
                 result["cert"] = ssl.DER_cert_to_PEM_cert(der)[:120] + "..."
     except Exception as e:
         return None
@@ -235,9 +235,7 @@ An Expressway-E should have a very boring network profile. Write it down explici
 # expressway_allowed_flows.yaml - document your real design here
 expressway_e:
   ips: [203.0.113.10, 203.0.113.11, 10.50.1.10, 10.50.1.11]   # public + DMZ
-  allowed_outbound_internal:
-    - dest: expressway_c        # traversal zone
-      ports: [7001, 2222]       # verify against your traversal config
+  allowed_outbound_internal: []   # the C opens the traversal zone, so the E starts nothing inward
   allowed_outbound_internet:
     - purpose: DNS
       dest: [10.50.0.53]
@@ -249,6 +247,9 @@ expressway_e:
       note: "broad by nature; baseline volume and peer diversity instead"
 expressway_c:
   ips: [10.20.5.10, 10.20.5.11]
+  allowed_outbound_dmz:
+    - dest: expressway_e        # traversal zone, opened by the C
+      ports: [7001, 2222]       # verify against your traversal config
   allowed_outbound_internal:
     - dest: cucm_cluster
     - dest: imp_cluster
@@ -259,14 +260,14 @@ Anything outside this is worth a look. Port numbers above are illustrative. Pull
 
 ### 4b. Hunt in firewall and NetFlow data
 
-The highest-signal query is **Expressway-E initiating connections to internal addresses other than Expressway-C.**
+The highest-signal query is **Expressway-E initiating connections to any internal address, Expressway-C included.** The C opens the traversal connection, so the E has no reason to start one. The queries below exclude only the DNS and NTP servers.
 
 **Splunk:**
 
 ```spl
 index=firewall action=allowed
     src_ip IN ("10.50.1.10","10.50.1.11")
-    NOT dest_ip IN ("10.20.5.10","10.20.5.11","10.50.0.53","10.50.0.123")
+    NOT dest_ip IN ("10.50.0.53","10.50.0.123")
     (dest_ip="10.0.0.0/8" OR dest_ip="172.16.0.0/12" OR dest_ip="192.168.0.0/16")
 | stats count earliest(_time) as first_seen latest(_time) as last_seen
         values(dest_port) as ports by src_ip dest_ip
@@ -288,7 +289,7 @@ A sudden burst of denies to 22, 445, 3389, 5985, or 88 from an Expressway is a r
 
 ```kql
 let ExpE = dynamic(["10.50.1.10","10.50.1.11"]);
-let Allowed = dynamic(["10.20.5.10","10.20.5.11","10.50.0.53","10.50.0.123"]);
+let Allowed = dynamic(["10.50.0.53","10.50.0.123"]);
 CommonSecurityLog
 | where TimeGenerated > ago(30d)
 | where SourceIP in (ExpE)
@@ -306,7 +307,7 @@ CommonSecurityLog
 # Expressway-E -> internal, excluding known-good peers
 cat conn.*.log | zeek-cut ts id.orig_h id.resp_h id.resp_p proto conn_state \
   | awk '$2 ~ /^10\.50\.1\.1[01]$/ && $3 ~ /^10\./ \
-         && $3 !~ /^10\.20\.5\.1[01]$/ && $3 != "10.50.0.53" && $3 != "10.50.0.123"'
+         && $3 != "10.50.0.53" && $3 != "10.50.0.123"'
 ```
 
 ### 4c. Hunt for command-and-control from the appliance
@@ -352,15 +353,15 @@ If any of the above produced hits, pivot to the destinations:
 
 Edge appliances will keep getting critical pre-auth bugs. That's been true across vendors for years. What you control is how far an attacker gets from one.
 
-**Egress filtering on the DMZ.** Your Expressway-E should be able to reach Expressway-C on traversal ports, plus DNS/NTP/syslog. It should not be able to reach anything else internal. Expressed as policy:
+**Egress filtering on the DMZ.** The Expressway-C opens the traversal connection outbound to the E, so no inbound ports are needed on the internal firewall for it. Your Expressway-E should be able to reach DNS/NTP/syslog. It should not be able to start a connection to anything else internal, including the Expressway-C. Expressed as policy:
 
 ```text
 # DMZ -> Internal policy for Expressway-E (illustrative)
-permit tcp host 10.50.1.10 host 10.20.5.10 eq <traversal-port>
-permit tcp host 10.50.1.11 host 10.20.5.11 eq <traversal-port>
+# No permit toward Expressway-C: it opens the traversal connection itself,
+# and a stateful firewall allows the return traffic
 permit udp host 10.50.1.10 host 10.50.0.53 eq 53
 permit udp host 10.50.1.10 host 10.50.0.123 eq 123
-permit udp host 10.50.1.10 host 10.50.0.514 eq 514
+permit udp host 10.50.1.10 host 10.50.0.51 eq 514
 deny   ip  10.50.1.0/24 10.0.0.0/8 log
 ```
 

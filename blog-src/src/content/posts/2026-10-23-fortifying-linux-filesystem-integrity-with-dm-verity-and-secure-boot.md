@@ -40,59 +40,42 @@ First, you'll need a block device. Let's assume `/dev/sdb1` is our target partit
 sudo mkfs.ext4 -F /dev/sdb1
 
 # 2. Calculate the dm-verity hash tree for /dev/sdb1
-#    This command generates the hash tree and outputs the parameters needed for dmsetup.
+#    This command generates the hash tree and prints the root hash.
 #    We'll store the hash tree in a file called 'verity_hash_tree'.
-#    The 'root_hash' variable will hold the critical root hash.
+#    The 'VERITY_ROOT_HASH' variable will hold the critical root hash.
 VERITY_BLOCK_SIZE=4096
 VERITY_HASH_ALGO=sha256
 VERITY_DATA_DEVICE=/dev/sdb1
 VERITY_HASH_DEVICE=/tmp/verity_hash_tree # In production, this would be a separate, secure partition
 
-# Calculate device size in 512-byte sectors
-DEVICE_SIZE_SECTORS=$(sudo blockdev --getsize $VERITY_DATA_DEVICE)
-
-# Calculate the number of blocks for dm-verity
-# (Total sectors / 8, as dm-verity uses 4KB blocks internally for hashing)
-DEVICE_BLOCKS=$((DEVICE_SIZE_SECTORS / 8))
-
 echo "Generating verity hash tree for $VERITY_DATA_DEVICE..."
-# The 'veritysetup' command will create the hash tree and output the table.
-# It requires the data device, the hash device (where the tree will be stored),
-# and the algorithm.
-# We're piping the output to capture the root hash and table string.
-VERITY_TABLE=$(sudo veritysetup format \
-    --data-block-size $VERITY_BLOCK_SIZE \
-    --hash-block-size $VERITY_BLOCK_SIZE \
-    --data-device $VERITY_DATA_DEVICE \
-    --hash-device $VERITY_HASH_DEVICE \
-    --hash-algo $VERITY_HASH_ALGO \
-    | grep -E '^VERITY_TABLE_STRING=' | cut -d '=' -f 2-)
-
+# 'veritysetup format' takes the data device and the hash device (where the tree
+# will be stored) as positional arguments. Run it once only: each run picks a new
+# random salt, so it produces a different root hash.
 VERITY_ROOT_HASH=$(sudo veritysetup format \
-    --data-block-size $VERITY_BLOCK_SIZE \
-    --hash-block-size $VERITY_BLOCK_SIZE \
-    --data-device $VERITY_DATA_DEVICE \
-    --hash-device $VERITY_HASH_DEVICE \
-    --hash-algo $VERITY_HASH_ALGO \
-    | grep -E '^VERITY_ROOT_HASH=' | cut -d '=' -f 2-)
+    --data-block-size "$VERITY_BLOCK_SIZE" \
+    --hash-block-size "$VERITY_BLOCK_SIZE" \
+    --hash "$VERITY_HASH_ALGO" \
+    "$VERITY_DATA_DEVICE" "$VERITY_HASH_DEVICE" \
+    | awk '/^Root hash:/ {print $3}')
 
-if [ -z "$VERITY_TABLE" ] || [ -z "$VERITY_ROOT_HASH" ]; then
-    echo "Failed to generate verity table or root hash."
+if [ -z "$VERITY_ROOT_HASH" ]; then
+    echo "Failed to generate verity root hash."
     exit 1
 fi
 
-echo "Verity Table: $VERITY_TABLE"
 echo "Verity Root Hash: $VERITY_ROOT_HASH"
 
-# 3. Map the verity device using dmsetup
-#    We use the calculated parameters to create a new device mapper device
+# 3. Map the verity device
+#    We use the root hash to create a new device mapper device
 #    that performs integrity checks on /dev/sdb1.
 echo "Mapping verity device 'verified_sdb1'..."
-echo "$VERITY_TABLE" | sudo dmsetup create verified_sdb1
+sudo veritysetup open "$VERITY_DATA_DEVICE" verified_sdb1 "$VERITY_HASH_DEVICE" "$VERITY_ROOT_HASH"
 
 # 4. Mount the verified device
 #    Now, /dev/mapper/verified_sdb1 is a read-only device that transparently
 #    verifies data from /dev/sdb1.
+sudo mkdir -p /mnt/verified_data
 sudo mount -o ro /dev/mapper/verified_sdb1 /mnt/verified_data
 
 echo "Filesystem mounted read-only with dm-verity at /mnt/verified_data."
@@ -100,7 +83,7 @@ echo "Try writing to /dev/sdb1 directly and then reading from /mnt/verified_data
 
 # Cleanup (for demonstration)
 # sudo umount /mnt/verified_data
-# sudo dmsetup remove verified_sdb1
+# sudo veritysetup close verified_sdb1
 # sudo rm /tmp/verity_hash_tree
 ```
 
@@ -117,7 +100,7 @@ The critical link between Secure Boot and `dm-verity` is the **root hash**. For 
 Secure Boot can be configured to verify the integrity of the bootloader (e.g., GRUB), which then verifies the kernel, which in turn can be configured to load and verify the `dm-verity` root hash. This creates a "chain of trust":
 
 1.  **UEFI Firmware:** Verifies the bootloader's signature.
-2.  **Bootloader (e.g., GRUB):** Verifies the kernel's signature and the `dm-verity` root hash. This is often done by embedding the root hash directly into the kernel command line or by having the bootloader verify a small, immutable partition containing the root hash.
+2.  **Bootloader (e.g., GRUB):** Verifies the kernel's signature. In a standard GRUB setup, that does not cover the initramfs or the kernel command line in GRUB's configuration, so a root hash placed there can be replaced by an attacker with root. The usual fix is a Unified Kernel Image (UKI), which packs the kernel, initramfs, and command line (including the root hash) into one signed binary.
 3.  **Kernel:** Upon loading, the kernel uses the verified root hash to activate `dm-verity` for the root filesystem.
 
 If any component in this chain has been tampered with (i.e., its signature is invalid or its hash doesn't match), the boot process halts, preventing the loading of potentially malicious code or data.
@@ -126,8 +109,8 @@ If any component in this chain has been tampered with (i.e., its signature is in
 
 Implementing this fully requires careful setup:
 
-*   **Kernel Command Line:** The `dm-verity` root hash and device parameters are often passed to the kernel via the bootloader's command line (e.g., `root=/dev/mapper/verity_root dm-verity.root_hash=<HASH> dm-verity.data_device=<DEVICE>`).
-*   **Signed Kernel and Initramfs:** The kernel and its initial RAM filesystem (initramfs) must be signed with keys trusted by Secure Boot.
+*   **Kernel Command Line:** The `dm-verity` root hash and device parameters are often passed on the kernel command line. With systemd in the initramfs, that is `roothash=<HASH> systemd.verity_root_data=<DATA_DEVICE> systemd.verity_root_hash=<HASH_DEVICE>`, and the root filesystem is then mounted from `/dev/mapper/root`. Embed this line in a signed UKI rather than leaving it in GRUB's configuration.
+*   **Signed Kernel and Initramfs:** The kernel and its initial RAM filesystem (initramfs) must be signed with keys trusted by Secure Boot. Secure Boot does not check a separate initramfs file by itself, which is why bundling both into a signed UKI matters.
 *   **Hash Tree Updates:** When the underlying filesystem data changes (e.g., during a system update), the `dm-verity` hash tree *and* the corresponding root hash must be regenerated. This means the bootloader configuration or kernel command line must also be updated, and these updates must be signed and verified by Secure Boot. This process can be complex and often involves atomic updates where a new signed kernel and hash are prepared before reboot.
 *   **Measured Boot (TPM):** For even stronger guarantees, Measured Boot with a Trusted Platform Module (TPM) can be used. Instead of just verifying signatures, Measured Boot records hashes of loaded components into the TPM's Platform Configuration Registers (PCRs). This provides an unforgeable audit trail of the boot process, allowing remote attestation to verify the system's integrity.
 
@@ -135,7 +118,7 @@ Implementing this fully requires careful setup:
 
 1.  **Identify Critical Immutable Filesystems:** For servers with static configurations, container base images, or embedded systems, `dm-verity` offers a powerful integrity guarantee.
 2.  **Implement Secure Boot:** Ensure all production Linux servers and endpoints utilize Secure Boot. This is your foundational layer of trust for the entire boot chain.
-3.  **Explore `dm-verity` for Root Filesystems:** For high-security environments, investigate using `dm-verity` for your root filesystem. Be prepared for the operational complexity of managing updates, as regenerating and signing new hash trees and boot configurations is non-trivial. Consider solutions like `systemd-veritysetup` or distribution-specific tools that automate this.
+3.  **Explore `dm-verity` for Root Filesystems:** For high-security environments, investigate using `dm-verity` for your root filesystem. Be prepared for the operational complexity of managing updates, as regenerating and signing new hash trees and boot configurations is non-trivial. Consider tools that automate this: `systemd-repart` can generate the verity partitions, `ukify` can build and sign the UKI, and `systemd-veritysetup` activates the devices at boot.
 4.  **Integrate with Configuration Management:** Use tools like Ansible, Puppet, or Chef to manage the signing and deployment of kernels, bootloaders, and `dm-verity` configurations to ensure consistency and prevent manual errors.
 5.  **Consider Measured Boot:** For the highest security assurance, combine Secure Boot and `dm-verity` with Measured Boot and a TPM to provide verifiable proof of system integrity from power-on.
 

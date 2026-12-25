@@ -10,7 +10,7 @@ excerpt: "Cursor has confirmed a security breach that let attackers distribute a
 
 Cursor has confirmed a security breach that let attackers distribute a malicious Claude Code extension through its marketplace. According to the report, the attackers got in after stealing credentials from AI infrastructure provider Fireworks AI.
 
-The public details are thin so far. Cursor's advisory should be your source of truth for the exact extension identifier, affected versions, the exposure window, and any indicators of compromise. I won't guess at those here. What I can give you is the playbook that applies to any trojanized IDE extension, so you can start scoping now and tighten the results once the vendor details are in hand.
+Cursor's [security notice](https://cursor.com/blog/claude-code-extension-security-notice) should be your source of truth. It names the tampered builds as `Anthropic.claude-code` 2.1.312 and 2.1.313 for Windows and macOS, served for about 11 hours on October 29, 2026, and it lists indicators of compromise and cleanup steps. What I can give you is the playbook that applies to any trojanized IDE extension, so you can scope the damage around those details.
 
 ## Why this class of incident is nasty
 
@@ -63,7 +63,7 @@ Then filter for anything matching "claude":
 ls -1 ~/.cursor/extensions 2>/dev/null | grep -i claude
 ```
 
-Compare what you find against the identifier and versions in Cursor's advisory. Look closely at publisher names. Lookalike publishers are the usual way a trojan hides next to the legitimate extension.
+Compare what you find against the identifier and versions in Cursor's advisory. Don't rely on the publisher name here. Lookalike publishers are the usual way a trojan hides, but these tampered builds carried Anthropic's real identifier, so the version is what gives them away: 2.1.312 or 2.1.313, installed from Cursor's marketplace on October 29, 2026.
 
 Also check `~/.cursor/extensions/extensions.json`. It typically records the source and install metadata for each extension, which can help establish when something arrived.
 
@@ -142,7 +142,7 @@ level: medium
 
 Expect noise from the integrated terminal and task runners. Tune by excluding the terminal's known process pattern and focusing on activity at times when no human was typing.
 
-**Network.** Look at DNS and proxy logs from affected hosts for the exposure window. Surface rare domains, direct-to-IP connections, and large outbound POSTs from the Cursor process. Compare against the IOCs from the vendor advisory once published.
+**Network.** Look at DNS and proxy logs from affected hosts for the exposure window. Surface rare domains, direct-to-IP connections, and large outbound POSTs from the Cursor process. Compare against the IOCs in Cursor's notice.
 
 **Persistence.** Check the usual spots:
 
@@ -159,7 +159,8 @@ ls -la ~/.zshrc ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null
 
 ```powershell
 # Windows
-Get-ScheduledTask | Where-Object { $_.Date -gt (Get-Date).AddDays(-30) }
+# Date is text and optional, so convert it and keep tasks that have none
+Get-ScheduledTask | Where-Object { -not $_.Date -or [datetime]$_.Date -gt (Get-Date).AddDays(-30) }
 Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 ```
 

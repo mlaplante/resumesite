@@ -47,13 +47,17 @@ Each Entra sign-in session has a `SessionId`. When the attacker replays a stolen
 
 ```kql
 let lookback = 14d;
+// LocationDetails is dynamic in SigninLogs but a string in the non-interactive table,
+// so normalize it before the union (union splits mismatched types into separate columns)
 union isfuzzy=true
-    (SigninLogs | where TimeGenerated > ago(lookback)),
-    (AADNonInteractiveUserSignInLogs | where TimeGenerated > ago(lookback))
+    (SigninLogs
+        | where TimeGenerated > ago(lookback)
+        | extend Loc = parse_json(tostring(LocationDetails))),
+    (AADNonInteractiveUserSignInLogs
+        | where TimeGenerated > ago(lookback)
+        | extend Loc = parse_json(LocationDetails))
 | where ResultType == 0
 | where isnotempty(SessionId)
-// LocationDetails is dynamic in SigninLogs but a string in the non-interactive table
-| extend Loc = parse_json(tostring(LocationDetails))
 | extend Country = tostring(Loc.countryOrRegion),
          ASN     = tostring(AutonomousSystemNumber)
 | summarize
@@ -274,7 +278,7 @@ An AitM proxy cannot present your device's identity. If a sign-in to Exchange On
 
 ### 3. Token Protection for Sign-in Sessions
 
-Token Protection binds sign-in session tokens to the device they were issued to, using the device's cryptographic key. A token exfiltrated from that device, or captured in a relay, will not be accepted when replayed from somewhere else.
+Token Protection binds sign-in session tokens to the device they were issued to, using the device's cryptographic key. A bound token exfiltrated from that device will not be accepted when replayed from somewhere else. It covers native apps, not Outlook on the web or other Microsoft 365 browser sessions, so it does not stop a browser session cookie captured in a relay from being replayed.
 
 You'll find it under **Conditional Access > Session > Require token protection for sign-in sessions**. Practical guidance:
 
@@ -312,7 +316,7 @@ Wire the high-severity rules to a playbook (Logic App or your SOAR) that perform
 - **The first sign-in is already the attacker.** In a relay, the "user's" interactive sign-in comes from proxy infrastructure, so baseline against each user's known networks.
 - **Check the mailbox, not just the identity.** Inbox rules, forwarding, `MailItemsAccessed`, and new MFA methods show what the attacker did and how they plan to come back.
 - **Contain in the right order:** disable, revoke, eradicate persistence, then reset and re-enroll.
-- **Fix the root cause with binding.** Phishing-resistant MFA, compliant-device requirements, and Token Protection make stolen sessions useless. Deploy each in report-only mode, then enforce.
+- **Fix the root cause with binding.** Phishing-resistant MFA and compliant-device requirements make a relayed sign-in fail, and Token Protection blocks replay of tokens bound to native apps. Deploy each in report-only mode, then enforce.
 
 Campaigns like the one Huntress documented will keep working as long as a relayed push approval is enough to open a mailbox. Move your highest-risk users to phishing-resistant authentication first, keep the hunting rules running for everyone else, and expand coverage from there.
 

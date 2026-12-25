@@ -21,7 +21,7 @@ This post covers the practical work: finding your exposure, verifying the patch,
 When a vulnerability is exploited for two months before a fix exists, three things follow:
 
 1. **Patching is containment, not remediation.** It stops new exploitation. It does nothing about access that was already established.
-2. **Your hunt window has to reach back past the patch date.** Find out when exploitation started according to the GTIG/Mandiant reporting, add margin, and make sure your logs actually go back that far.
+2. **Your hunt window has to reach back past the patch date.** GTIG and Mandiant date the zero-day exploitation to May 2026, and Microsoft's fix came in July 2026. Start before May, add margin, and make sure your logs actually go back that far.
 3. **Assume credential and key material may be compromised.** Espionage actors who get onto a SharePoint server tend to go after secrets that outlast the initial bug.
 
 Before you write a single query, check your log retention. If your IIS logs roll after 30 days and your EDR keeps 30 days of telemetry, you cannot see most of the window that matters. Write that gap down now so it is not discovered later during an incident review.
@@ -90,7 +90,7 @@ PSConfig.exe -cmd upgrade -inplace b2b -wait -cmd applicationcontent -install `
   -cmd installfeatures -cmd secureresources -cmd services -install
 ```
 
-Then re-run the `Get-SPProduct` check above and confirm every server reports the fixed build. A patch that hasn't been verified on every server shouldn't be counted as applied.
+Then re-run the `Get-SPProduct` check above. It only shows whether a server is missing something the rest of the farm has, so a farm where nobody installed the update can still look clean. Compare the patch versions that `Get-SPProduct -Local` lists on each server with the fixed build in the advisory too. A patch that hasn't been verified on every server shouldn't be counted as applied.
 
 ### Rotate machine keys if there is any doubt
 
@@ -120,12 +120,12 @@ After a successful exploit, IIS's `w3wp.exe` launches something it shouldn't. In
 
 ```kql
 DeviceProcessEvents
-| where Timestamp > ago(120d)   // extend to cover the full pre-patch window
+| where Timestamp > ago(240d)   // zero-day use began in May 2026; Defender advanced hunting keeps 30 days (90 with an eligible license), so run this on long-retention data
 | where InitiatingProcessFileName =~ "w3wp.exe"
 | where FileName in~ ("cmd.exe","powershell.exe","pwsh.exe","cscript.exe",
                       "wscript.exe","mshta.exe","rundll32.exe","certutil.exe",
                       "bitsadmin.exe","whoami.exe","nltest.exe","net.exe")
-| where DeviceName has_any (dynamic(["sp","sharepoint"]))  // adjust to your naming
+| where DeviceName contains "sp" or DeviceName contains "sharepoint"  // adjust to your naming
 | project Timestamp, DeviceName, InitiatingProcessCommandLine,
           FileName, ProcessCommandLine, AccountName
 | order by Timestamp asc
@@ -139,7 +139,7 @@ Web shells dropped into the `LAYOUTS` hive are a classic SharePoint persistence 
 
 ```kql
 DeviceFileEvents
-| where Timestamp > ago(120d)
+| where Timestamp > ago(240d)   // reach back before May 2026, on data with that much retention
 | where ActionType in ("FileCreated","FileModified")
 | where FolderPath has @"\Web Server Extensions\" and FolderPath has @"\TEMPLATE\LAYOUTS"
 | where FileName endswith ".aspx" or FileName endswith ".ashx" or FileName endswith ".asmx"
@@ -154,7 +154,7 @@ If you don't have EDR file telemetry that far back, do a point-in-time sweep and
 ```powershell
 $layouts = Get-ChildItem "C:\Program Files\Common Files\microsoft shared\Web Server Extensions\*\TEMPLATE\LAYOUTS" -Directory
 Get-ChildItem $layouts.FullName -Recurse -Include *.aspx,*.ashx,*.asmx |
-  Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-120) } |
+  Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-240) } |
   Select-Object FullName, LastWriteTime, Length,
     @{n='SHA256';e={(Get-FileHash $_.FullName -Algorithm SHA256).Hash}} |
   Export-Csv layouts_recent.csv -NoTypeInformation
@@ -312,7 +312,7 @@ Both halves of this story make the same point: **the patch date is not the start
 2. **Log retention long enough to cover zero-day windows.** Ninety days is a floor for edge and collaboration infrastructure, and longer is better.
 3. **Network telemetry that doesn't depend on the endpoint.** Firewall logs, NetFlow, and DNS logs are the evidence an implant can't rewrite.
 
-Patch today. Then spend the rest of the week finding out whether you needed the patch two months ago.
+Patch today. Then spend the rest of the week finding out whether someone got in before Microsoft shipped the fix in July.
 
 ## Sources
 

@@ -25,13 +25,15 @@ Add the following to your `Cargo.toml`:
 ```toml
 [dependencies]
 tokio = { version = "1", features = ["full"] }
-quinn = "0.10"
-quinn-proto = "0.10"
-rustls = "0.21"
-rcgen = "0.11" # For generating self-signed certificates
+quinn = "0.11"
+quinn-proto = "0.11.19" # Older releases have known remote denial-of-service flaws
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rcgen = "0.14" # For generating self-signed certificates
 tracing = "0.1"
-tracing-subscriber = "0.3"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ```
+
+Don't use the older `quinn` 0.10 line. A single malformed packet from an unauthenticated client can crash it ([CVE-2026-31812](https://rustsec.org/advisories/RUSTSEC-2026-0037)), and the fix only exists in 0.11.
 
 ## Step 1: Generating TLS Certificates
 
@@ -41,18 +43,18 @@ Create a `src/main.rs` and add the certificate generation logic:
 
 ```rust
 use quinn::{Endpoint, ServerConfig};
-use rustls::{Certificate, PrivateKey};
-use std::{error::Error, fs, net::SocketAddr, sync::Arc};
-use tokio::net::UdpSocket;
+use quinn::crypto::rustls::QuicServerConfig;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use std::{error::Error, net::SocketAddr, sync::Arc};
 use tracing::{info, error};
 use tracing_subscriber::EnvFilter;
 
 /// Generates a self-signed TLS certificate and key.
-fn generate_self_signed_cert() -> Result<(Vec<Certificate>, PrivateKey), Box<dyn Error>> {
+fn generate_self_signed_cert() -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), Box<dyn Error>> {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
-    let key = PrivateKey(cert.serialize_private_key_der());
-    let certs = vec![Certificate(cert.serialize_der()?)];
-    Ok((certs, key))
+    let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+    let certs = vec![CertificateDer::from(cert.cert)];
+    Ok((certs, key.into()))
 }
 
 #[tokio::main]
@@ -84,24 +86,28 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let server_addr: SocketAddr = "127.0.0.1:4433".parse()?;
 
-    let mut server_config = ServerConfig::with_certs(certs, key)?;
+    let mut tls_config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
     // Set an application-layer protocol negotiation (ALPN) protocol ID.
     // This is vital for clients to know what protocol they are speaking.
-    server_config.transport_config(Arc::new(quinn::TransportConfig::default()));
-    server_config.alpn_protocols = vec![b"my-quic-app".to_vec()]; // Custom ALPN protocol
+    tls_config.alpn_protocols = vec![b"my-quic-app".to_vec()]; // Custom ALPN protocol
+    info!("Server configured with ALPN: {:?}", tls_config.alpn_protocols);
 
-    info!("Server configured with ALPN: {:?}", server_config.alpn_protocols);
+    let mut server_config =
+        ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls_config)?));
+    server_config.transport_config(Arc::new(quinn::TransportConfig::default()));
 
     // ... (rest of the server setup)
     Ok(())
 }
 ```
 
-Here, we use `ServerConfig::with_certs` and set an Application-Layer Protocol Negotiation (ALPN) protocol. This `my-quic-app` string acts like an identifier for our custom QUIC application. Clients will need to specify this exact ALPN during their handshake to connect successfully.
+Here, we build a `rustls::ServerConfig`, set an Application-Layer Protocol Negotiation (ALPN) protocol on it, and pass it to `ServerConfig::with_crypto`. This `my-quic-app` string acts like an identifier for our custom QUIC application. Clients will need to specify this exact ALPN during their handshake to connect successfully.
 
 ## Step 3: Binding the UDP Socket and Listening for Connections
 
-QUIC operates over UDP. We'll use Tokio's `UdpSocket` and `quinn::Endpoint` to bind to an address and listen for incoming QUIC packets.
+QUIC operates over UDP. `quinn::Endpoint::server` binds the UDP socket for us and listens for incoming QUIC packets.
 
 ```rust
 // ... (previous code)
@@ -111,12 +117,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let server_addr: SocketAddr = "127.0.0.1:4433".parse()?;
 
-    // Bind to the UDP socket
-    let socket = UdpSocket::bind(server_addr).await?;
+    // Bind the UDP socket and create a QUIC endpoint
+    let endpoint = Endpoint::server(server_config, server_addr)?;
     info!("Server listening on {}", server_addr);
-
-    // Create a QUIC endpoint
-    let endpoint = Endpoint::new(quinn::EndpointConfig::default(), Some(server_config), socket)?;
 
     // Accept incoming connections
     while let Some(conn) = endpoint.accept().await {
@@ -140,11 +143,10 @@ A QUIC connection can have multiple independent, bidirectional streams. We'll de
 
 ```rust
 // ... (previous code)
-use quinn::{Connecting, RecvStream, SendStream};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use quinn::{Incoming, RecvStream, SendStream};
 
-async fn handle_connection(connecting: Connecting) -> Result<(), Box<dyn Error>> {
-    let connection = connecting.await?;
+async fn handle_connection(incoming: Incoming) -> Result<(), Box<dyn Error>> {
+    let connection = incoming.await?;
     info!("Connection established: {:?}", connection.remote_address());
 
     // Loop indefinitely to handle new streams on this connection
@@ -183,15 +185,14 @@ async fn handle_connection(connecting: Connecting) -> Result<(), Box<dyn Error>>
 }
 
 async fn handle_stream(mut send: SendStream, mut recv: RecvStream) -> Result<(), Box<dyn Error>> {
-    let mut buf = Vec::new();
-    // Read all data from the receive stream until EOF
-    let bytes_read = recv.read_to_end(&mut buf).await?;
-    info!("Received {} bytes on stream: {:?}", bytes_read, String::from_utf8_lossy(&buf));
+    // Read all data from the receive stream until EOF, up to 64 KiB
+    let buf = recv.read_to_end(64 * 1024).await?;
+    info!("Received {} bytes on stream: {:?}", buf.len(), String::from_utf8_lossy(&buf));
 
     // Echo the received data back on the send stream
     send.write_all(&buf).await?;
-    send.finish().await?; // Signal that we are done sending
-    info!("Echoed {} bytes and finished stream.", bytes_read);
+    send.finish()?; // Signal that we are done sending
+    info!("Echoed {} bytes and finished stream.", buf.len());
 
     Ok(())
 }
@@ -199,7 +200,7 @@ async fn handle_stream(mut send: SendStream, mut recv: RecvStream) -> Result<(),
 // ... (main function)
 ```
 
-The `handle_connection` function awaits new bidirectional streams (`connection.accept_bi()`). Each stream is then handled by `handle_stream`, which reads all data from the client's side of the stream (`recv`) and echoes it back on the server's side (`send`). The `send.finish().await?` call is important; it signals to the client that the server has completed sending data on this particular stream.
+The `handle_connection` function awaits new bidirectional streams (`connection.accept_bi()`). Each stream is then handled by `handle_stream`, which reads all data from the client's side of the stream (`recv`), up to a size limit, and echoes it back on the server's side (`send`). The `send.finish()?` call is important; it signals to the client that the server has completed sending data on this particular stream.
 
 ## Running the Server
 
@@ -217,25 +218,53 @@ To test this, you'd need a QUIC client that also uses `quinn` and specifies the 
 
 ```rust
 // Client-side snippet (not part of the server code)
-use quinn::{ClientConfig, Endpoint, TransportConfig};
-use rustls::client::{ServerCertVerified, ServerCertVerifier};
-use rustls::Certificate;
+use quinn::{crypto::rustls::QuicClientConfig, ClientConfig, Endpoint};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use std::{error::Error, net::SocketAddr, sync::Arc};
-use tokio::net::UdpSocket;
+use tracing::info;
 
 // Dummy verifier for self-signed certs (DO NOT USE IN PRODUCTION)
-struct SkipServerVerification;
+#[derive(Debug)]
+struct SkipServerVerification(Arc<CryptoProvider>);
+
 impl ServerCertVerifier for SkipServerVerification {
     fn verify_server_cert(
         &self,
-        _end_entity: &Certificate,
-        _intermediates: &[Certificate],
-        _server_name: &rustls::ServerName,
-        _scts: &mut dyn Iterator<Item = &[u8]>,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
         _ocsp_response: &[u8],
-        _now: std::time::SystemTime,
+        _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message, cert, dss, &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message, cert, dss, &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 
@@ -244,20 +273,19 @@ async fn run_client() -> Result<(), Box<dyn Error>> {
     let server_addr: SocketAddr = "127.0.0.1:4433".parse()?;
 
     // Configure client TLS
-    let mut roots = rustls::RootCertStore::empty();
-    // If using self-signed, you might need to add the server's cert here,
+    // If using self-signed, you might need to trust the server's cert here,
     // or use a custom verifier like SkipServerVerification for testing.
     // For production, trust a CA.
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut tls_config = rustls::ClientConfig::builder()
-        .with_safe_defaults()
-        .with_custom_certificate_verifier(Arc::new(SkipServerVerification)) // ONLY FOR TESTING
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(SkipServerVerification(provider))) // ONLY FOR TESTING
         .with_no_client_auth();
     tls_config.alpn_protocols = vec![b"my-quic-app".to_vec()]; // Must match server ALPN
 
-    let client_config = ClientConfig::new(Arc::new(tls_config));
+    let client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls_config)?));
 
-    let socket = UdpSocket::bind(client_addr).await?;
-    let mut endpoint = Endpoint::new(quinn::EndpointConfig::default(), None, socket)?;
+    let mut endpoint = Endpoint::client(client_addr)?;
     endpoint.set_default_client_config(client_config);
 
     // Connect to the server
@@ -270,14 +298,13 @@ async fn run_client() -> Result<(), Box<dyn Error>> {
     // Send data
     let message = b"Hello from QUIC client!";
     send.write_all(message).await?;
-    send.finish().await?;
+    send.finish()?;
 
-    // Read response
-    let mut buf = Vec::new();
-    let bytes_read = recv.read_to_end(&mut buf).await?;
-    info!("Client received {} bytes: {:?}", bytes_read, String::from_utf8_lossy(&buf));
+    // Read response, up to 64 KiB
+    let buf = recv.read_to_end(64 * 1024).await?;
+    info!("Client received {} bytes: {:?}", buf.len(), String::from_utf8_lossy(&buf));
 
-    connection.close(0u32.into(), b"done").await;
+    connection.close(0u32.into(), b"done");
     endpoint.wait_idle().await; // Ensure all background tasks complete
 
     Ok(())

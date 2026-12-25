@@ -8,7 +8,7 @@ tags: ["linux", "auditd", "security", "forensics", "system-monitoring", "inciden
 excerpt: "Linux systems are the backbone of modern infrastructure, and understanding what's happening within them is paramount for security and operational..."
 ---
 
-Linux systems are the backbone of modern infrastructure, and understanding what's happening within them is paramount for security and operational integrity. While many focus on network perimeter defenses, the reality is that a significant portion of attacks involve actions *on* the host itself. This is where `auditd` shines – a powerful, yet often underutilized, native Linux auditing framework that provides a detailed, immutable log of system activities.
+Linux systems are the backbone of modern infrastructure, and understanding what's happening within them is paramount for security and operational integrity. While many focus on network perimeter defenses, the reality is that a significant portion of attacks involve actions *on* the host itself. This is where `auditd` shines – a powerful, yet often underutilized, native Linux auditing framework that provides a detailed log of system activities.
 
 In this post, we'll dive deep into `auditd`, moving beyond basic setup to crafting custom rules that specifically target critical security events and aid in forensic investigations.
 
@@ -73,26 +73,26 @@ Malicious actors might attempt to load kernel modules (rootkits) to hide their p
 
 ```bash
 # Monitor attempts to insert/remove kernel modules
--a always,exit -F arch=b64 -S init_module -S delete_module -k kernel_module_operations
--a always,exit -F arch=b32 -S init_module -S delete_module -k kernel_module_operations
+-a always,exit -F arch=b64 -S init_module,finit_module -S delete_module -k kernel_module_operations
+-a always,exit -F arch=b32 -S init_module,finit_module -S delete_module -k kernel_module_operations
 ```
 
 **Explanation:**
-We're monitoring the `init_module` and `delete_module` system calls. These are the primary ways kernel modules are loaded and unloaded. We specify both `b64` and `b32` architectures for comprehensive coverage on multi-arch systems.
+We're monitoring the `init_module`, `finit_module` and `delete_module` system calls. These are the ways kernel modules are loaded and unloaded. Don't leave out `finit_module`: it is the call `modprobe` and `insmod` normally use. We specify both `b64` and `b32` architectures for comprehensive coverage on multi-arch systems.
 
 ### 3. Tracking Process Execution and Command Arguments
 
 This is crucial for understanding what commands an attacker ran.
 
 ```bash
+# Optional: Monitor specific tools often used by attackers (e.g., netcat, nmap)
+# Keep these above the catch-all rules: the first rule that matches sets the key.
+-a always,exit -F arch=b64 -F path=/usr/bin/nc -S execve,execveat -k nc_execution
+-a always,exit -F arch=b64 -F path=/usr/bin/nmap -S execve,execveat -k nmap_execution
+
 # Monitor all executions (execve family syscalls)
 -a always,exit -F arch=b64 -S execve,execveat -k process_execution
 -a always,exit -F arch=b32 -S execve,execveat -k process_execution
-
-# Optional: Monitor specific tools often used by attackers (e.g., netcat, nmap)
-# This can be noisy, use judiciously.
--a always,exit -F path=/usr/bin/nc -S execve,execveat -k nc_execution
--a always,exit -F path=/usr/bin/nmap -S execve,execveat -k nmap_execution
 ```
 
 **Explanation:**
@@ -147,8 +147,8 @@ Once `auditd` is collecting data, you need tools to make sense of it.
     # Find all events related to identity changes
     ausearch -k identity_change
 
-    # Find all failed authentications by a specific user (e.g., 'root')
-    ausearch -ua root -sv no
+    # Find all failed authentications (acct= in each record names the account tried)
+    ausearch -m USER_AUTH -sv no -i
 
     # Find all executions (execve) within a specific time frame
     ausearch -k process_execution --start yesterday --end now
@@ -157,7 +157,7 @@ Once `auditd` is collecting data, you need tools to make sense of it.
     ausearch -ui 0 # For root user
 
     # Find events with a specific exit code (e.g., -13 for permission denied)
-    ausearch -m SYSCALL -sv no -x -13
+    ausearch -m SYSCALL -sv no -e -13
     ```
 
 *   **`aureport`**: Generates summary reports from audit logs.
@@ -179,7 +179,7 @@ Once `auditd` is collecting data, you need tools to make sense of it.
 
 *   **Log Volume:** `auditd` can generate a *lot* of logs. Be judicious with your rules. Start with critical assets and expand as needed. Consider shipping logs to a centralized SIEM for storage, correlation, and easier analysis.
 *   **Performance Impact:** While generally low, an excessive number of very broad rules can impact system performance. Test your rules in a non-production environment first.
-*   **Immutable Logs:** Configure `auditd` to make logs immutable (`-f 2` in `/etc/audit/auditd.conf`) to prevent attackers from deleting or altering audit trails. This requires a reboot to take effect.
+*   **Immutable Rules:** Lock the loaded audit rules by putting `-e 2` in a file in `/etc/audit/rules.d/` (`augenrules` always places it last). After that, the rules can't be changed until the next reboot. This protects the rules, not the log files: root can still delete or alter those, so ship them to another host. Don't confuse it with `-f 2`, which makes the kernel panic on a critical audit failure.
 *   **Regular Review:** Audit logs are only useful if they are regularly reviewed. Integrate them into your security monitoring workflow.
 *   **False Positives:** Be prepared for some noise, especially when monitoring common syscalls. Refine your rules over time.
 

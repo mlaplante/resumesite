@@ -39,9 +39,9 @@ Common HTTP.sys consumers I find in real environments:
 | Exchange (front end via IIS) | 443 |
 | SQL Server Reporting Services | 80, 443 |
 | RD Gateway / RD Web | 443 |
-| Custom .NET apps using `HttpListener` or Kestrel-on-HTTP.sys | anything |
+| Custom .NET apps using `HttpListener` or ASP.NET Core's HTTP.sys server | anything |
 
-The giveaway is that **HTTP.sys listeners are owned by the System process (PID 4)**, not by `w3wp.exe` or your app. That gives us a reliable way to inventory them.
+The giveaway is that **HTTP.sys listeners are owned by the System process (PID 4)**, not by `w3wp.exe` or your app. That gives us a way to inventory them, as long as you exclude the other kernel listeners that share PID 4, mainly SMB on 445 and 139.
 
 ---
 
@@ -52,9 +52,9 @@ The giveaway is that **HTTP.sys listeners are owned by the System process (PID 4
 Start with a single machine to see what you're dealing with:
 
 ```powershell
-# Every TCP listener owned by PID 4 (System) - this is HTTP.sys territory
+# TCP listeners owned by PID 4 (System), minus SMB - mostly HTTP.sys; confirm with netsh below
 Get-NetTCPConnection -State Listen |
-    Where-Object OwningProcess -eq 4 |
+    Where-Object { $_.OwningProcess -eq 4 -and $_.LocalPort -notin @(139, 445) } |
     Sort-Object LocalPort -Unique |
     Select-Object LocalAddress, LocalPort
 ```
@@ -82,7 +82,7 @@ $computers = Get-ADComputer -Filter 'OperatingSystem -like "*Windows*"' -Propert
 
 $results = Invoke-Command -ComputerName $computers -ThrottleLimit 64 -ErrorAction SilentlyContinue -ScriptBlock {
     $listeners = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-        Where-Object OwningProcess -eq 4 |
+        Where-Object { $_.OwningProcess -eq 4 -and $_.LocalPort -notin @(139, 445) } |
         Select-Object -ExpandProperty LocalPort -Unique
 
     $driver = Get-Item "$env:SystemRoot\System32\drivers\http.sys"
@@ -107,7 +107,7 @@ Hosts that come back with `IISInstalled = False` but a non-empty `HttpSysPorts` 
 Internal inventory tells you what *could* be hit. External scanning tells you what *can* be hit. Run this from a vantage point outside your perimeter:
 
 ```bash
-nmap -Pn -p 80,443,5985,5986,8080,8443,8530,8531 \
+nmap -Pn -sV -p 80,443,5985,5986,8080,8443,8530,8531 \
   --script http-server-header,http-headers \
   -oA iis2bleed-external \
   -iL external-ranges.txt
@@ -123,8 +123,9 @@ Watch the `Server` header:
 A quick triage of the results:
 
 ```bash
-grep -E "Microsoft-(IIS|HTTPAPI)" iis2bleed-external.nmap -B6 | \
-  grep -E "Nmap scan report|Microsoft-" | paste - -
+awk '/^Nmap scan report/{host=$NF} /^[0-9]+\/tcp/{port=$1}
+     /Microsoft-(IIS|HTTPAPI)/{print host "\t" port "\t" $NF}' \
+  iis2bleed-external.nmap | sort -u
 ```
 
 Cross-reference this list with your attack-surface management tooling and any internet-scan datasets you subscribe to. The attackers are certainly using the same data.
@@ -154,8 +155,9 @@ Use whatever you already have: WSUS, ConfigMgr, Intune, Azure Update Manager. HT
 # Fill these in from the vendor advisory for each OS build you run.
 # Do NOT guess. Leave them as $null until you've confirmed.
 $MinFixed = @{
-    # '10.0.20348' = [version]'10.0.20348.XXXX'   # Server 2022 - confirm in advisory
-    # '10.0.17763' = [version]'10.0.17763.XXXX'   # Server 2019 - confirm in advisory
+    # Key is build plus role: Server 2025 and Windows 11 24H2 are both 26100 but have different fixed versions.
+    # '10.0.20348-server' = [version]'10.0.20348.XXXX'   # Server 2022 - confirm in advisory
+    # '10.0.17763-server' = [version]'10.0.17763.XXXX'   # Server 2019 - confirm in advisory
 }
 
 $check = Invoke-Command -ComputerName $computers -ThrottleLimit 64 -ErrorAction SilentlyContinue -ScriptBlock {
@@ -166,6 +168,7 @@ $check = Invoke-Command -ComputerName $computers -ThrottleLimit 64 -ErrorAction 
     [pscustomobject]@{
         Host          = $env:COMPUTERNAME
         Build         = $os.Version
+        Role          = if ($os.ProductType -eq 1) { 'client' } else { 'server' }
         HttpSys       = $driver
         LastBoot      = $os.LastBootUpTime
         PendingReboot = $pendingReboot
@@ -173,7 +176,7 @@ $check = Invoke-Command -ComputerName $computers -ThrottleLimit 64 -ErrorAction 
 }
 
 $check | ForEach-Object {
-    $min = $MinFixed[$_.Build]
+    $min = $MinFixed["$($_.Build)-$($_.Role)"]
     $_ | Add-Member -NotePropertyName Status -PassThru -NotePropertyValue $(
         if (-not $min)                { 'UNKNOWN - add build to table' }
         elseif ($_.HttpSys -lt $min)  { 'VULNERABLE' }

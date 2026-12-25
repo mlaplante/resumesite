@@ -27,7 +27,7 @@ jobs:
       - run: echo "${{ toJSON(secrets) }}"
 ```
 
-GitHub masks known secret values in logs, but masking is best-effort string matching. Any transformation of the value (encoding, splitting, reversing) can defeat it. I'm not claiming that's how Gheist does it, because the source doesn't say. But you should never treat log masking as a security boundary.
+GitHub masks known secret values in logs, but masking is best-effort string matching. Any transformation of the value (encoding, splitting, reversing) can defeat it. That is how Gheist does it: according to Wiz, the workflow prints the secrets encoded in base32, so the text no longer matches what GitHub masks. Never treat log masking as a security boundary.
 
 The cleanup step is what makes this hard to spot. Once the attacker downloads the logs and deletes the run, the Actions tab looks clean. Your evidence lives in the audit log and in git history, not in the runs list.
 
@@ -47,7 +47,7 @@ Event names and available fields can differ by plan and over time, so confirm th
 
 - **Workflow runs triggered by unfamiliar actors** or at odd hours for that repo
 - **Pushes to new or short-lived branches** followed shortly by a deletion event
-- **Token activity from unexpected IPs**, since the audit log records `actor_ip` for many events
+- **Token activity from unexpected IPs**, if your organization has turned on IP addresses in the audit log (GitHub hides them by default)
 - **Unusual API bursts**, such as one token touching many repos in a short window
 
 If you stream audit logs to a SIEM, the correlation rule is simple: a `workflows.delete_workflow_run` event within minutes of a workflow run created by the same actor or token, on a repo where that actor has no history of doing so.
@@ -125,6 +125,8 @@ jobs:
 /.github/workflows/  @YOUR_ORG/platform-security
 ```
 
+That only guards merges into the branches you protect. A stolen token can still push a workflow on a brand-new branch, where `on: push` runs it with repository secrets, which is what Gheist does. To block that, add a push ruleset that restricts `.github/workflows/**/*`. Push rulesets apply to every push, on plans that include them, for private and internal repositories.
+
 **Put sensitive secrets in environments with required reviewers** and restrict those environments to protected branches. A workflow on a random attacker-created branch then can't read production secrets without a human approving it:
 
 ```bash
@@ -147,6 +149,8 @@ gh api repos/YOUR_ORG/YOUR_REPO/environments/production \
   }
 }
 ```
+
+Repositories created, renamed, or transferred after July 15, 2026 use a `sub` that includes numeric IDs, such as `repo:YOUR_ORG@123456/YOUR_REPO@456789:environment:production`. Match the format your repository actually sends.
 
 **Tighten token hygiene:**
 
@@ -174,7 +178,7 @@ The news item references a GitHub safeguard that pauses something, but the text 
 - [ ] Audit `delete_workflow_run` events and recent workflow-file commits
 - [ ] Check cloud and SaaS logs for use of exposed credentials
 - [ ] Default `GITHUB_TOKEN` to read-only
-- [ ] Require review on `.github/workflows/` via CODEOWNERS and rulesets
+- [ ] Require review on `.github/workflows/` via CODEOWNERS, and block direct pushes to that path with a push ruleset
 - [ ] Move prod secrets into environments with reviewers and branch restrictions
 - [ ] Replace static cloud keys with OIDC
 - [ ] Stream audit logs off-platform and alert on run deletion

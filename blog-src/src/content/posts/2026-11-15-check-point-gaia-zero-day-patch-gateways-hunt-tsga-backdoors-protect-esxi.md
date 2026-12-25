@@ -225,9 +225,11 @@ Here is the intent expressed as a rule table:
 Enforce the same intent on the hosts themselves:
 
 ```bash
-# On each ESXi host: restrict the web UI and API to the admin subnet
-esxcli network firewall ruleset set --ruleset-id=webAccess --allowed-all=false
-esxcli network firewall ruleset allowedip add --ruleset-id=webAccess --ip-address=10.20.30.0/24
+# On each ESXi host: restrict the web UI and API (443, 902) to the admin subnet and vCenter.
+# Leave vCenter's address out and the host disconnects from it.
+esxcli network firewall ruleset set --ruleset-id=vSphereClient --allowed-all=false
+esxcli network firewall ruleset allowedip add --ruleset-id=vSphereClient --ip-address=10.20.30.0/24
+esxcli network firewall ruleset allowedip add --ruleset-id=vSphereClient --ip-address=10.20.40.10  # your vCenter
 
 esxcli network firewall ruleset set --ruleset-id=sshServer --allowed-all=false
 esxcli network firewall ruleset allowedip add --ruleset-id=sshServer --ip-address=10.20.30.0/24
@@ -245,8 +247,11 @@ vim-cmd hostsvc/stop_esx_shell
 vim-cmd hostsvc/disable_esx_shell
 
 # Only allow execution of binaries installed via signed VIBs
-# (supported on ESXi 7.0 U2 and later; check VMware docs for your build)
+# (ESXi 7.0 U2 and later, on a host with a TPM and Secure Boot enforcement already on)
+esxcli system settings kernel set -s execInstalledOnly -v TRUE
+# Reboot the host, then have the TPM enforce the option and confirm it:
 esxcli system settings encryption set --require-exec-installed-only=T
+esxcli system settings encryption get
 ```
 
 Then enable **lockdown mode** through vCenter (normal or strict, depending on your break-glass process). That forces management through vCenter rather than direct host logins.

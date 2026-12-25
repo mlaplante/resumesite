@@ -49,6 +49,8 @@ XML DB is more than an XML datatype. It includes a **protocol server**, which is
 
 That last point is the real risk. In nearly every environment I've assessed, the database team believes the DB is only reachable on the SQL*Net port. The network team believes the DB team has it handled. Meanwhile, an HTTP listener has been answering on a random high port since the database was built.
 
+Don't treat those extra ports as the whole exposure, though. [Xint's write-up](https://xint.io/blog/oracle24shell-remote-code-execution) reached the flaw through the ordinary listener on 1521, by asking it for the XML DB service with `PRESENTATION=HTTP`. A database with no separate HTTP port can still be exposed.
+
 ## Step 1: Find Exposed XML DB Listeners From the Outside
 
 Start by scanning from where an attacker would sit: your perimeter, your user VLANs, and your general server segments. Leave out your DBA jump hosts for now.
@@ -56,9 +58,9 @@ Start by scanning from where an attacker would sit: your perimeter, your user VL
 ### Nmap sweep
 
 ```bash
-# Common XML DB / EM Express ports. Adjust to your environment.
+# Default listener plus common XML DB / EM Express ports. Adjust to your environment.
 nmap -Pn -sV --open \
-  -p 2100,5500,5501,8080,8081,8443,443 \
+  -p 1521,2100,5500,5501,8080,8081,8443,443 \
   -oA xdb_sweep \
   10.0.0.0/16
 ```
@@ -102,7 +104,7 @@ Don't forget **FTP on 2100**. The XML DB FTP server greets you with a banner tha
 timeout 5 bash -c 'exec 3<>/dev/tcp/10.0.4.21/2100; head -n1 <&3'
 ```
 
-Treat any hit reachable from somewhere other than an admin network as a priority-one finding until the host is patched.
+Treat any hit reachable from somewhere other than an admin network as a priority-one finding until the host is patched. Do the same for any unpatched database whose port 1521 is reachable from hosts that don't need it. The fingerprint script won't flag those, because it only checks for a plain HTTP response.
 
 ## Step 2: Inventory From the Inside
 
@@ -127,7 +129,7 @@ END;
 /
 ```
 
-A value of `0` means that protocol is disabled. Anything else is a live listener.
+A value of `0` means that protocol has no port of its own. Anything else is a live listener. Zeros across the board don't mean you're safe from this bug, because the XML DB service can still be reached through the main listener on 1521.
 
 Also check whether the XDB dispatcher is configured at all:
 
@@ -177,7 +179,7 @@ Put the output in a spreadsheet: host, port, protocol, reachable-from, owner, bu
 
 ## Step 3: Reduce Exposure Right Now
 
-Patching Oracle takes planning, change windows, and testing. Cutting off the attack surface often doesn't, so do it first.
+Patching Oracle takes planning, change windows, and testing. Reducing the attack surface often doesn't, so do it first. For this bug that means two things: restrict port 1521 to trusted clients, and shut off the XML DB ports you don't need.
 
 ### Disable unneeded XML DB protocol ports
 
@@ -191,6 +193,8 @@ EXEC DBMS_XDB_CONFIG.SETFTPPORT(0);
 ALTER SYSTEM REGISTER;
 ```
 
+This closes the dedicated ports only. It doesn't close the path through the listener on 1521, so an unpatched database still needs the network restriction below.
+
 Be aware of what breaks before you do this:
 
 - **EM Express** stops working if you zero the HTTPS port. Most shops with OEM Cloud Control don't need it.
@@ -201,7 +205,7 @@ Be aware of what breaks before you do this:
 
 ### Restrict at the network layer
 
-Wherever a listener has to stay up, lock it to your admin networks. On the host:
+Wherever a listener has to stay up, lock it to the networks that need it. Start with 1521: until you've patched, only application servers and DBA hosts should reach it. The same goes for EM Express. On the host:
 
 ```bash
 # firewalld: allow EM Express only from the DBA jump subnet
@@ -272,7 +276,7 @@ ORDER  BY con_id, action_time DESC;
 
 I've seen more than one "patched" fleet where `opatch lspatches` looked perfect, but a PDB was closed during `datapatch` and never got the SQL portion. Close that loop explicitly.
 
-Once you're patched, **leave the XML DB ports disabled** wherever there's no business need. The patch fixes this bug. Turning off the ports removes the entire attack surface where the next bug would land.
+Once you're patched, **leave the XML DB ports disabled** wherever there's no business need. The patch fixes this bug. Turning off the ports shrinks the attack surface where the next bug would land.
 
 ## Step 5: Hunt for Prior Exploitation
 
@@ -353,7 +357,7 @@ The same logic applies to Sysmon Event ID 1 if you're shipping to another SIEM.
 
 ### Network and flow logs
 
-Pull 90 days or more of flow data for **inbound** connections to the XML DB ports you found in Step 1. Then filter out your known admin subnets. Any source outside that set talking to 8080, 2100, or 5500 on a database server needs an explanation.
+Pull 90 days or more of flow data for **inbound** connections to the XML DB ports you found in Step 1. Then filter out your known admin subnets. Any source outside that set talking to 8080, 2100, or 5500 on a database server needs an explanation. So does any source talking to 1521 that isn't a known application server or DBA host, since this bug can be reached that way too.
 
 Also look for **outbound** connections from DB servers to the internet. A healthy database server rarely initiates outbound HTTP to arbitrary hosts. Callbacks and payload downloads are classic post-RCE behavior.
 
@@ -407,7 +411,7 @@ If any of the hunts turn up a real hit, treat it as a full host compromise and n
 
 - **Oracle24Shell is unauthenticated RCE via XML DB.** Network reachability is the only prerequisite, so exposure management is your first and fastest control.
 - **Your database probably listens on more than 1521.** Scan for XML DB HTTP, HTTPS, and FTP listeners, including EM Express on 5500, from every network segment and not only the perimeter.
-- **Disable XML DB protocol ports you don't need** with `DBMS_XDB_CONFIG.SETHTTPPORT(0)` and friends, in every container. Keep them off after patching.
+- **Disable XML DB protocol ports you don't need** with `DBMS_XDB_CONFIG.SETHTTPPORT(0)` and friends, in every container. Keep them off after patching. That alone doesn't stop this bug, so restrict 1521 to trusted clients until you've patched.
 - **Patch using the identifiers in Oracle's advisory, then verify** with `dba_registry_sqlpatch` and `cdb_registry_sqlpatch`. A binary patch without `datapatch` isn't done.
 - **Hunt for outcomes, not exploits.** Shells and downloaders spawned by `oracle*` and `ora_*` processes, outbound traffic from DB servers, and new files owned by `oracle` in temp directories are high-signal regardless of exploit details.
 - **Confirm specifics with the vendor.** CVE IDs, affected versions, and severity scores should come from Oracle's advisory, not secondhand reporting.

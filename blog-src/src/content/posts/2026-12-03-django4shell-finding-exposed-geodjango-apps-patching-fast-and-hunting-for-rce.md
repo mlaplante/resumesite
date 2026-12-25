@@ -10,7 +10,7 @@ excerpt: "Every few years a framework bug gets a \"-Shell\" nickname. The name u
 
 Every few years a framework bug gets a "-Shell" nickname. The name usually means two things. The flaw can lead to remote code execution, and a lot of teams are about to find out they don't know where that framework runs.
 
-Django4Shell, tracked as **CVE-2026-124827** with a **CVSS score of 9.0**, fits that pattern. The Django maintainers shipped **6.1.4, 6.0.11, and 5.2.20**, which address **seven** security vulnerabilities. The critical one could allow remote code execution through **GeoDjango form validation**. It was named by Mohamed K. Fathy, head of cybersecurity at Robusta Technology Group, and it is described as an **incomplete fix**, meaning an earlier patch didn't fully close the hole.
+Django4Shell, tracked as **CVE-2026-124827** with a **CVSS score of 8.8**, fits that pattern. The Django maintainers shipped **6.1.4, 6.0.11, and 5.2.20**, which address **seven** security vulnerabilities. The headline one could allow remote code execution when untrusted raster data is assigned to a GeoDjango **`RasterField`**. Django says that was reachable by default through the admin, `ModelForm`s, and writable model serializers. Geometry fields were not affected. It was named by Mohamed K. Fathy, head of cybersecurity at Robusta Technology Group, and it is described as an **incomplete fix**, meaning an earlier patch didn't fully close the hole.
 
 This post covers the three tasks I'd run in order: **find** every GeoDjango deployment, **patch** it (with stopgaps where you can't patch today), and **hunt** for signs that someone reached code execution before you did.
 
@@ -21,15 +21,15 @@ Here's the confirmed information:
 | Detail | Status |
 |---|---|
 | CVE | CVE-2026-124827 |
-| CVSS | 9.0 (critical) |
+| CVSS | 8.8 (high) |
 | Fixed releases | 6.1.4, 6.0.11, 5.2.20 |
 | Total vulns in release | Seven |
-| Attack surface | GeoDjango form validation |
+| Attack surface | Untrusted raster data assigned to a `RasterField` (PostGIS only) |
 | Nature | Incomplete fix of a prior issue |
 
 Here's what you should **confirm in the official Django security advisory** before acting on assumptions:
 
-- The exact vulnerable code path (geometry deserialization, SRID transformation, widget handling, or something else).
+- Whether any of your models use `RasterField`, and what can write to it.
 - Which earlier issue this incomplete fix relates to.
 - Whether authentication is required to reach the vulnerable path in typical deployments.
 - Details and severities of the other six vulnerabilities in the same release.
@@ -50,7 +50,7 @@ If you patched the earlier issue and moved on, your risk register may say "remed
 
 GeoDjango is `django.contrib.gis`. Many Django apps never touch it. The ones that do (logistics, real estate, field-service, mapping, civic tech) often expose geometry fields in public forms or in admin interfaces with map widgets.
 
-You need two inventories: **which apps run a vulnerable Django version**, and **which of those actually use GeoDjango**.
+You need two inventories: **which apps run a vulnerable Django version**, and **which of those actually use GeoDjango, `RasterField` in particular**.
 
 ### 1a. Source Code: Who Uses `django.contrib.gis`?
 
@@ -65,10 +65,14 @@ For a local or mirrored checkout of many repos, a ripgrep sweep works well:
 ```bash
 #!/usr/bin/env bash
 # find-geodjango.sh — run from a directory containing cloned repos
-set -euo pipefail
+set -uo pipefail   # no -e: rg exits 1 when it finds nothing
 
 echo "== Repos with django.contrib.gis in settings/INSTALLED_APPS =="
 rg -l --type py "django\.contrib\.gis" . | awk -F/ '{print $2}' | sort -u
+
+echo
+echo "== RasterField (the field CVE-2026-124827 affects) =="
+rg -n --type py "RasterField" .
 
 echo
 echo "== GIS form fields and widgets (likely user-facing input) =="
@@ -86,10 +90,10 @@ rg -n -e "django\.contrib\.gis\.db\.backends\.\w+" .
 
 Rank the results by exposure:
 
-- **Highest:** public-facing forms using GIS form fields (e.g., "drop a pin for your delivery location").
-- **High:** `GISModelAdmin` or map widgets in the admin. Admin sits behind auth, but admin credentials get phished, reused, and shared more often than anyone admits.
-- **Medium:** GIS model fields used through DRF serializers or custom views. Check whether those paths route through Django form validation. Many do, indirectly.
-- **Lower:** GIS used only in backend jobs with no user input path. Still patch, but it isn't your first fire.
+- **Highest:** `RasterField` models that take outside input through a `ModelForm` or a writable model serializer.
+- **High:** `RasterField` models registered in the admin. Admin sits behind auth, but admin credentials get phished, reused, and shared more often than anyone admits.
+- **Medium:** custom views or import jobs that assign user-supplied values to a `RasterField`.
+- **Lower:** apps that only use geometry fields ("drop a pin" forms, map widgets). Django says those weren't affected. Still patch, but it isn't your first fire.
 
 ### 1b. Running Environments: What Version Is Actually Deployed?
 
@@ -156,7 +160,7 @@ for pod in $(kubectl get pods -A -l app.kubernetes.io/framework=django \
     -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'); do
   ns="${pod%%/*}"; name="${pod##*/}"
   echo "--- $ns/$name"
-  kubectl exec -n "$ns" "$name" -- python - < django4shell_check.py 2>/dev/null \
+  kubectl exec -i -n "$ns" "$name" -- python - < django4shell_check.py 2>/dev/null \
     || echo "exec failed"
 done
 ```
@@ -172,7 +176,7 @@ syft registry.example.com/team/app:latest -o json \
   | jq -r '.artifacts[] | select(.name|ascii_downcase=="django") | "\(.name) \(.version)"'
 ```
 
-Scanners like Grype or Trivy will flag the CVE once their databases pick it up. Don't wait on feed latency for a critical, though. Querying the SBOM by version works today.
+Scanners like Grype or Trivy will flag the CVE once their databases pick it up. Don't wait on feed latency for a flaw like this, though. Querying the SBOM by version works today.
 
 ### 1d. External Exposure: Fingerprinting GeoDjango From the Outside
 
@@ -205,7 +209,7 @@ sed -i -E 's/^[Dd]jango==6\.1\.[0-9]+/Django==6.1.4/;
            s/^[Dd]jango==5\.2\.[0-9]+/Django==5.2.20/' requirements.txt
 
 # Poetry
-poetry add "django@^6.1.4"     # or ^6.0.11 / ^5.2.20 for your branch
+poetry add "django@^6.1.4"     # or ~6.0.11 / ~5.2.20 to stay on your branch
 
 # uv
 uv add "django>=6.1.4,<6.2"
@@ -246,9 +250,9 @@ location /admin/ {
 }
 ```
 
-**Temporarily disable public geometry inputs.** If a public form accepts geometry and the feature isn't business-critical, use a feature flag to remove it for a few days. This is the most effective stopgap on the list.
+**Stop accepting untrusted raster input.** Mark every `RasterField` as `editable=False`, which keeps it out of the admin and `ModelForm`s unless a form lists it explicitly, and make it read-only in serializers. The patch makes `editable=False` the default too. This is the most effective stopgap on the list.
 
-**Pre-validate geometry strictly, before GeoDjango parses it.** If your form only ever needs a lat/lon point, there's no reason to hand arbitrary geometry text to native parsing libraries. GeoDjango's `GeometryField.to_python()` skips its deserialization step when it already receives a `GEOSGeometry` object. You can parse a narrow JSON format yourself and pass in a constructed `Point`:
+**Pre-validate geometry strictly, as general hardening.** This one does nothing for CVE-2026-124827, because geometry fields weren't affected. Still, if your form only ever needs a lat/lon point, there's no reason to hand arbitrary geometry text to native parsing libraries. GeoDjango's `GeometryField.to_python()` skips its deserialization step when it already receives a `GEOSGeometry` object. You can parse a narrow JSON format yourself and pass in a constructed `Point`:
 
 ```python
 # forms_strict.py — defense in depth, NOT a substitute for patching
@@ -263,7 +267,10 @@ MAX_LEN = 256
 
 
 class StrictGeoJSONPointField(forms.PointField):
-    """Accept only {"type": "Point", "coordinates": [lon, lat]} in WGS84."""
+    """Accept only {"type": "Point", "coordinates": [lon, lat]} in WGS84.
+
+    Rejects the default OpenLayers widget's input, which is in EPSG:3857, not degrees.
+    """
 
     def to_python(self, value):
         if value in self.empty_values:
@@ -298,7 +305,7 @@ class StrictGeoJSONPointField(forms.PointField):
         return super().to_python(Point(float(lon), float(lat), srid=4326))
 ```
 
-A big caveat applies here. Since we don't know the exact vulnerable path, this may or may not block the specific exploit. If the bug lives in SRID transformation or in later `clean()` logic, for example, this won't save you. It does reflect a good permanent design principle: **narrow untrusted input to the smallest grammar your feature needs** before native code ever sees it.
+To repeat the caveat: this doesn't block the Django4Shell exploit, which goes through `RasterField`. It does reflect a good permanent design principle: **narrow untrusted input to the smallest grammar your feature needs** before native code ever sees it.
 
 **Harden the runtime.** Assume code execution is possible and limit what it buys an attacker:
 
@@ -338,7 +345,9 @@ Gunicorn, uWSGI, Daphne, and Uvicorn workers should almost never `execve` a shel
   desc: A Django application server process spawned a shell or network tool
   condition: >
     spawned_process
-    and (proc.pname in (django_server_procs) or proc.aname[2] in (django_server_procs))
+    and (proc.pname in (django_server_procs) or proc.aname[2] in (django_server_procs)
+         or proc.pcmdline contains "gunicorn" or proc.pcmdline contains "uwsgi"
+         or proc.pcmdline contains "daphne" or proc.pcmdline contains "uvicorn")
     and proc.name in (suspicious_children)
   output: >
     Django worker spawned %proc.name (cmd=%proc.cmdline parent=%proc.pname
@@ -347,7 +356,7 @@ Gunicorn, uWSGI, Daphne, and Uvicorn workers should almost never `execve` a shel
   tags: [django4shell, rce, mitre_execution]
 ```
 
-Tune this for your stack. Gunicorn workers often show up as `python` rather than `gunicorn`, depending on how they're launched, which is why the ancestor check (`proc.aname[2]`) is included. Some apps legitimately shell out (image processing, PDF generation). Allowlist those by exact command line, not by binary name.
+Tune this for your stack. Gunicorn workers often show up as `python` rather than `gunicorn`, depending on how they're launched, which is why the rule also checks the parent's command line (`proc.pcmdline`). Some apps legitimately shell out (image processing, PDF generation). Allowlist those by exact command line, not by binary name.
 
 **auditd on VMs:**
 
@@ -386,12 +395,12 @@ Choose the date window from your own risk assessment. Because this is an incompl
 
 **Outbound connections from app containers to destinations not in your egress baseline.** VPC flow logs or your CNI's flow logs (Cilium Hubble, Calico) are your friend here.
 
-**Application error patterns.** Exploitation attempts against parsing code usually generate noise before they succeed. Look for spikes in 500s or validation errors on endpoints that accept geometry:
+**Application error patterns.** Exploitation attempts against parsing code usually generate noise before they succeed. Look for spikes in 500s or validation errors on endpoints that accept raster data, the admin included:
 
 ```bash
-# nginx combined log: POSTs with 500s to likely geometry endpoints, top offenders
+# nginx combined log: POSTs with 500s to likely GIS endpoints, top offenders
 awk '$6 ~ /POST/ && $9 == 500 {print $1, $7}' /var/log/nginx/access.log* \
-  | grep -Ei 'admin|location|geo|map|area|boundary' \
+  | grep -Ei 'admin|raster|location|geo|map|area|boundary' \
   | sort | uniq -c | sort -rn | head -50
 ```
 
@@ -434,13 +443,13 @@ If a hunt hits, assume full application compromise and act on that basis:
 
 ## The Checklist
 
-- [ ] Code-search for `django.contrib.gis`, GIS form fields, map widgets, and `GISModelAdmin`
+- [ ] Code-search for `RasterField` first, then `django.contrib.gis` more broadly
 - [ ] Inventory running Django versions from containers and SBOMs, not just requirements files
 - [ ] Probe your own hosts externally for GeoDjango static assets and reconcile with the inventory
 - [ ] Upgrade to 6.1.4, 6.0.11, or 5.2.20 on your branch
-- [ ] Read the advisory for the other six vulnerabilities and the exact vulnerable path
+- [ ] Read the advisory for the other six vulnerabilities
 - [ ] Add a CI security-floor test so vulnerable versions can't come back
-- [ ] For unpatched apps, restrict admin access, flag off public geometry inputs, and harden the runtime
+- [ ] For unpatched apps, restrict admin access, stop accepting untrusted `RasterField` input, and harden the runtime
 - [ ] Deploy process-spawn detection (Falco, auditd, or osquery) for Django workers
 - [ ] Hunt back past the announcement date, since incomplete fixes stretch exposure windows
 - [ ] If you get hits, isolate, rotate secrets, audit users, and rebuild

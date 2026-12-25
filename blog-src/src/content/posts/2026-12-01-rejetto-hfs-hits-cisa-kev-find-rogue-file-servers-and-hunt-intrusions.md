@@ -23,16 +23,14 @@ This post covers three jobs:
 The reporting I'm working from confirms the following:
 
 - CISA added **two** flaws to KEV, one in **Rejetto HFS** and one in **TYPO3**, based on evidence of active exploitation.
-- One of them is **CVE-2026-61500**, rated **CVSS v4 9.3** and described as a *use of a cryptographically weak pseudo-random number generator*.
+- The HFS flaw is **CVE-2026-61500**, rated **CVSS v4 9.3** and described as a *use of a cryptographically weak pseudo-random number generator*. It affects HFS 3.0.0 through 3.2.0 and is fixed in 3.2.1.
 - Attackers are reported to be exploiting Rejetto HFS in activity **targeting Check Point servers**.
 
 Several things are still unclear from the summary:
 
-- **Which product CVE-2026-61500 maps to.** Check the KEV entry and the vendor advisory before you assume it is the HFS bug or the TYPO3 bug.
-- **The second CVE's identifier and details.**
-- **Affected and fixed version ranges** for either product.
-- **The exact role HFS plays in the Check Point activity.** It could be the initial access vector, staging infrastructure for payloads, or exfiltration tooling. The headline does not settle that.
-- **Attribution.** No threat actor is named in the item I'm working from.
+- **The TYPO3 details.** The second flaw is CVE-2026-125160. Check the TYPO3 advisory for affected and fixed versions.
+- **How the Check Point servers were first breached.** HFS was the attacker's infrastructure: the actor compromised a Rejetto HFS server through CVE-2026-61500 and used it as an operational relay.
+- **Who is behind it.** GreyNoise tracks the actor as GreyNoise Threat 13 (GT13), which is a tracking label rather than an identity.
 
 So the guidance below is built to hold up whichever way those details land. Before you change anything in production, confirm the affected versions, fixed releases, and your KEV remediation due date in the CISA catalog entry and the vendor advisories.
 
@@ -70,8 +68,7 @@ nmap -Pn -sT --open \
   --script http-headers,http-title \
   -oA hfs_sweep 10.0.0.0/16
 
-# Pull candidates out of the grepable output
-grep -iE "HFS|rejetto" hfs_sweep.gnmap
+# Pull legacy 2.x candidates out of the normal output (script results aren't in the .gnmap file)
 grep -iE -B5 "Server: HFS|rejetto|HttpFileServer" hfs_sweep.nmap
 ```
 
@@ -102,10 +99,10 @@ def probe(host: str, port: int):
         if "hfs" in server.lower():
             evidence.append(f"server-header={server}")
         body = r.text[:20000].lower()
-        if "rejetto" in body or "httpfileserver" in body:
+        if "rejetto" in body or "httpfileserver" in body or "hfs = {" in body:  # last one: 3.x
             evidence.append("body-marker")
         # HFS 3.x admin path. A 200/401/403 here plus another marker is a strong signal.
-        a = SESSION.get(base + "/~/admin", timeout=TIMEOUT, verify=False, allow_redirects=False)
+        a = SESSION.get(base + "/~/admin/", timeout=TIMEOUT, verify=False, allow_redirects=False)
         if a.status_code in (200, 401, 403) and "hfs" in a.text[:20000].lower():
             evidence.append(f"admin-path={a.status_code}")
     except requests.RequestException:
@@ -205,14 +202,18 @@ Here's a quick isolation pattern for a Windows host that must keep HFS temporari
 # Block inbound to HFS from everywhere except a named admin subnet
 $hfs = (Get-Process -Name hfs -ErrorAction SilentlyContinue).Path
 if ($hfs) {
-  New-NetFirewallRule -DisplayName "HFS-Block-Inbound" -Direction Inbound `
-    -Program $hfs -Action Block -Profile Any
+  # Don't add a block rule: it would override the allow rule below. Disable the existing
+  # allow rules for this program and rely on the default inbound block instead.
+  # (Allow rules keyed to a port rather than this program still apply, so check those too.)
+  Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True |
+    Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $hfs } |
+    Disable-NetFirewallRule
   New-NetFirewallRule -DisplayName "HFS-Allow-AdminSubnet" -Direction Inbound `
     -Program $hfs -RemoteAddress 10.20.30.0/24 -Action Allow -Profile Domain
 }
 ```
 
-To keep it from coming back, block the binary through application control. Here's an AppLocker deny rule keyed on the publisher/product where available, with a hash rule fallback for unsigned builds:
+To keep it from coming back, block the binary through application control. Here's an AppLocker deny rule keyed on file hash, which also covers unsigned builds:
 
 ```powershell
 # Generate hash rules for every HFS binary your hunt found, then merge into policy
@@ -220,7 +221,10 @@ Get-ChildItem -Path \\fileserver\hunt-results\hfs-binaries\*.exe |
   Get-AppLockerFileInformation |
   New-AppLockerPolicy -RuleType Hash -User Everyone -RuleNamePrefix "Deny-HFS" -Xml |
   Out-File .\deny-hfs.xml
-# Edit Action="Allow" to Action="Deny" in the XML, then:
+# Edit Action="Allow" to Action="Deny" in the XML.
+# STOP if this machine has no AppLocker allow rules for executables yet. A collection that
+# holds only deny rules blocks everything else, Windows system files included.
+# Create the default rules or an "allow *" rule first, then:
 Set-AppLockerPolicy -XmlPolicy .\deny-hfs.xml -Merge
 ```
 
