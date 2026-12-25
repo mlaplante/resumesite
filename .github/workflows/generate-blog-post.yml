@@ -82,6 +82,9 @@ jobs:
       pull-requests: write  # open the review PR
       actions: write  # dispatch CI on the draft branch (see the PR step)
     timeout-minutes: 20
+    outputs:
+      branch: ${{ steps.pr.outputs.branch }}
+      draft_file: ${{ steps.check.outputs.draft_file }}
     steps:
       # Actions are pinned to full commit SHAs so a moved/compromised tag
       # can't inject code into a workflow that holds `contents: write`.
@@ -168,6 +171,7 @@ jobs:
           fi
 
       - name: Create PR with draft
+        id: pr
         if: steps.check.outputs.has_draft == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -205,8 +209,9 @@ jobs:
 
           ### To publish:
           1. Review and edit the post in \`${DRAFT_FILE}\`
-          2. Add appropriate tags in the frontmatter
-          3. Merge this PR
+          2. Read the claims check, which arrives as a comment within a few minutes
+          3. Add appropriate tags in the frontmatter
+          4. Merge this PR
 
           > **Note:** The post is written directly into \`posts/\`, so merging this PR
           > publishes and deploys it to the site. Close the PR without merging to discard.
@@ -244,6 +249,8 @@ jobs:
             echo "::error::Could not open the draft PR; $BRANCH is pushed, so open it manually."
             exit 1
           fi
+          # Starts the check-claims job below, even if a dispatch fails here.
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
 
           # Pushes and PRs made with GITHUB_TOKEN start no workflow runs, so on
           # its own this PR would get no CI at all: no content-schema/dedupe
@@ -270,3 +277,57 @@ jobs:
           # a dispatched gitleaks run scans every branch's full history.
           dispatch gitleaks.yml --ref "$BRANCH" -f base=master || dispatch_failed=1
           exit "$dispatch_failed"
+
+  # Lists the draft's doubtful claims in a comment on its PR. Advisory only: it
+  # never edits the post, and continue-on-error keeps a failure here from
+  # marking the run red. A job of its own so the draft PR is already open before
+  # it starts, and so it holds no `contents: write`.
+  check-claims:
+    needs: generate
+    if: ${{ !cancelled() && needs.generate.outputs.branch != '' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      contents: read  # check out the draft
+      pull-requests: write  # comment on its PR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.generate.outputs.branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          check-latest: true
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # One paid request per draft (a second only if the first model fails).
+      # The reply is capped at POST_MAX_TOKENS in scripts/lib/anthropic.js.
+      - name: Check the draft's claims
+        timeout-minutes: 10
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_POST_EFFORT: medium
+          DRAFT_FILE: ${{ needs.generate.outputs.draft_file }}
+        run: node scripts/check-claims.js "$DRAFT_FILE" "$RUNNER_TEMP/claims.md"
+
+      # Runs even when a step above failed, so a check that never happened
+      # can't be mistaken for a clean one.
+      - name: Comment on the draft PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.generate.outputs.branch }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/claims.md" ]; then
+            printf '%s\n\n%s\n' '## Claims to check before you publish' \
+              "**The claims check didn't run, so this post has not been checked.** The run log has the details." \
+              > "$RUNNER_TEMP/claims.md"
+          fi
+          gh pr comment "$BRANCH" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/claims.md"
