@@ -10,7 +10,7 @@ excerpt: "Most teams close a ticket once the patch is applied. This incident sho
 
 Most teams close a ticket once the patch is applied. This incident shows why that isn't enough.
 
-Researchers at Binarly found that Zyxel GS1900 switches running the vendor's earlier fix for an actively exploited flaw **are still vulnerable to the exploit attackers are using**. The flaw lets anyone who can reach the switch's web management interface run commands on the device without logging in. Zyxel has since released new firmware for 10 GS1900 models that closes the hole. The earlier fix was reported as the 2.90 firmware line.
+Researchers at Binarly found that Zyxel GS1900 switches running the vendor's earlier fix for an actively exploited flaw **are still vulnerable to the exploit attackers are using**. The flaw lets anyone who can reach the switch's web management interface run commands on the device without logging in. Zyxel has since released new firmware for 10 GS1900 models that closes the hole. Both fixes are numbered 2.90. The earlier one is Patch 2 (`2.90(AAHH.2)C0` on the GS1900-8) and the new one is Patch 3 (`2.90(AAHH.3)C0`), so check the whole version string.
 
 If you patched to that earlier build and moved on, your switches may still be exposed, and possibly already compromised. This post covers how I'd work through it: find every GS1900 you own, cut off access to its management plane, reflash it properly, and then look for signs that someone got in first.
 
@@ -44,7 +44,7 @@ sudo nmap -sS -p 80,443,8080,8443 --open \
 Then grep the results for the model string:
 
 ```bash
-grep -i -B6 "gs1900" gs1900-sweep.nmap | grep "Nmap scan report" | awk '{print $NF}' \
+awk '/^Nmap scan report/{ip=$NF} tolower($0) ~ /gs1900/{print ip}' gs1900-sweep.nmap \
   | tr -d '()' | sort -u > gs1900-candidates.txt
 wc -l gs1900-candidates.txt
 ```
@@ -53,7 +53,7 @@ In environments I've worked in, the login page title on these units includes the
 
 ### Confirm model and firmware over SNMP
 
-If you have SNMP enabled (and in a well-run shop you will), `sysDescr` is the quickest way to confirm what each device is. Here's a small script that walks your candidate list and builds an inventory CSV:
+If you have SNMP enabled (and in a well-run shop you will), `sysDescr` is the quickest way to confirm what each device is. On a GS1900 it returns only the model name (such as `GS1900-8HP`), so you still need to read the firmware version from the device itself. Here's a small script that walks your candidate list and builds an inventory CSV:
 
 ```python
 #!/usr/bin/env python3
@@ -203,9 +203,9 @@ Some switches keep more than one firmware image and can boot a fallback. Check w
 This is the main lesson of the whole incident: the first patch reported success and the exploit still worked. After reflashing, confirm the running version on every device against the advisory's fixed version:
 
 ```bash
-# Re-run inventory and diff firmware strings against your expected fixed version
-python3 gs1900_inventory.py gs1900-candidates.txt 'your-ro-community'
-grep -i gs1900 gs1900_inventory.csv | grep -v "EXPECTED_FIXED_VERSION_STRING"
+# sysDescr doesn't include the firmware version, so record the running version
+# from each device's web UI in gs1900_firmware.csv (host,model,firmware) first
+grep -i gs1900 gs1900_firmware.csv | grep -vF "EXPECTED_FIXED_VERSION_STRING"
 # Anything printed here is not on the fixed build.
 ```
 
@@ -278,10 +278,10 @@ With Zeek connection logs:
 ```bash
 # Outbound connections FROM the switch management subnet to anything
 # outside your known infrastructure services
-cat conn.*.log | zeek-cut ts id.orig_h id.resp_h id.resp_p proto service orig_bytes resp_bytes \
-  | awk '$2 ~ /^10\.99\.0\./' \
+cat conn.*.log | zeek-cut id.orig_h id.resp_h id.resp_p proto service \
+  | awk '$1 ~ /^10\.99\.0\./' \
   | grep -vE '\s(10\.10\.20\.(5|6)|10\.10\.30\.10)\s' \
-  | sort -k3,3 | uniq -c -f2 | sort -rn | head -50
+  | sort | uniq -c | sort -rn | head -50
 ```
 
 Adjust the subnet and the exclusion list (your NTP, syslog, and AAA servers) to match your environment. If you're working from NetFlow or firewall logs in a SIEM, the same logic looks something like this:

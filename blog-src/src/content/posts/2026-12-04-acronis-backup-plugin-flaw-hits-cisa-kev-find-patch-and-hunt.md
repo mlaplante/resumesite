@@ -88,7 +88,7 @@ If you have Ansible:
 
 ```bash
 ansible panel_servers -m script -a ./acronis-inventory.sh -o \
-  | sed -n 's/.*| CHANGED | rc=0 | (stdout) //p' > acronis-inventory.csv
+  | sed -n 's/^[^|]*| [A-Z]* => //p' | jq -r '.stdout_lines[]' > acronis-inventory.csv
 ```
 
 No Ansible? A plain SSH loop works:
@@ -143,7 +143,7 @@ diff <(sort acronis-inventory-before.csv) <(sort acronis-inventory-after.csv)
 
 Because the published details don't (yet) tell us exactly which interface or precondition the attack uses, compensating controls should be broad. Restrict administrative panel access to known management networks.
 
-On cPanel, if CSF is in use, restrict WHM to your admin CIDRs. Otherwise use nftables. The example below locks down WHM and Plesk admin while leaving customer-facing ports alone:
+On cPanel, if CSF is in use, restrict WHM to your admin CIDRs. Otherwise use nftables. The example below restricts WHM (2086/2087) and the Plesk panel (8443/8880). On Plesk, customers log in on those same ports, so it shuts them out too:
 
 ```bash
 nft add table inet panel_guard
@@ -205,10 +205,15 @@ Expect some legitimate hits, since panels shell out constantly. Baseline a known
 For ongoing coverage, add auditd watches on the directories where panel plugins live. Unexpected writes there are high-signal:
 
 ```bash
-cat >> /etc/audit/rules.d/panel-plugins.rules <<'EOF'
--w /usr/local/cpanel/whostmgr/docroot/cgi/ -p wa -k whm_plugin_change
--w /var/cpanel/apps/ -p wa -k whm_appconfig_change
--w /usr/local/psa/admin/plib/modules/ -p wa -k plesk_ext_change
+# Only write rules for paths that exist: auditctl stops loading at the first rule that fails.
+# Plesk lives in /usr/local/psa on RPM-based systems and /opt/psa on Debian/Ubuntu.
+while read -r dir key; do
+  [[ -d "$dir" ]] && echo "-w $dir -p wa -k $key"
+done > /etc/audit/rules.d/panel-plugins.rules <<'EOF'
+/usr/local/cpanel/whostmgr/docroot/cgi/ whm_plugin_change
+/var/cpanel/apps/ whm_appconfig_change
+/usr/local/psa/admin/plib/modules/ plesk_ext_change
+/opt/psa/admin/plib/modules/ plesk_ext_change
 EOF
 augenrules --load
 ```
@@ -224,6 +229,7 @@ Pick a lookback window that starts before your earliest plausible exposure. If y
 ```bash
 find /home/*/public_html /var/www/vhosts/*/httpdocs \
      /usr/local/cpanel/whostmgr/docroot/cgi /usr/local/psa/admin/plib/modules \
+     /opt/psa/admin/plib/modules \
      -type f -newermt "2026-11-01" -name '*.php' 2>/dev/null | head -100
 ```
 

@@ -331,7 +331,7 @@ If a reverse proxy sits in front of TeamCity, its access logs are often the best
 Example for nginx combined logs:
 
 ```bash
-awk '$7 ~ /^\/app\/rest\// {print $1, $4, $6, $7, $9}' /var/log/nginx/access.log* \
+awk '$7 ~ /^\/app\/rest\// {print $1, $6, $7, $9}' /var/log/nginx/access.log* \
   | grep -vE '^(10\.|198\.51\.100\.)' \
   | sort | uniq -c | sort -rn | head -50
 ```

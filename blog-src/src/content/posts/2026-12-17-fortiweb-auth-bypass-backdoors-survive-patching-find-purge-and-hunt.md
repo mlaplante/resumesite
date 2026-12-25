@@ -150,6 +150,8 @@ config system admin
 end
 ```
 
+The setting names vary by release. Recent FortiWeb CLI references list the trusted-host setting as `trusthosts`, older ones as `trusthost1` to `trusthost3`, and some call the profile setting `accprofile`. Match whatever your version prints.
+
 Watch for:
 
 - **Names that look plausible but aren't yours.** Attackers often choose names like `support`, `backup`, `fortinet`, or close variants of real service accounts.
@@ -177,8 +179,9 @@ ADMIN_BLOCK = re.compile(r'edit\s+"([^"]+)"(.*?)\n\s*next', re.S)
 def parse_admins(output: str) -> dict:
     admins = {}
     for name, body in ADMIN_BLOCK.findall(output):
-        profile = re.search(r'set access-profile\s+"?([^"\n]+)"?', body)
-        trusthosts = re.findall(r'set trusthost\d+\s+(\S+\s+\S+)', body)
+        # Covers both spellings: access-profile/accprofile, trusthosts/trusthost1-3
+        profile = re.search(r'set acc(?:ess-)?profile\s+"?([^"\n]+)"?', body)
+        trusthosts = re.findall(r'set trusthosts?\d*\s+"?([^"\n]+)"?', body)
         admins[name] = {
             "profile": profile.group(1) if profile else "unknown",
             "trusthosts": trusthosts,
@@ -203,7 +206,7 @@ def audit(host: str, user: str, password: str, allowlist: set) -> list:
         if name not in allowlist:
             findings.append(f"[ROGUE?] {host}: '{name}' profile={meta['profile']}")
         if not meta["trusthosts"] or any(
-            t.startswith("0.0.0.0") for t in meta["trusthosts"]
+            re.search(r"(?<!\d)0\.0\.0\.0", t) for t in meta["trusthosts"]
         ):
             findings.append(f"[NO-TRUSTHOST] {host}: '{name}'")
     return findings
@@ -269,7 +272,7 @@ This is the most effective hunting technique for network appliances, and few tea
 ```bash
 # Compare current running config against last known-good backup
 git -C /srv/netconfigs diff \
-  "fortiweb-prod-01@{2 weeks ago}" -- fortiweb-prod-01.conf
+  "HEAD@{2 weeks ago}" -- fortiweb-prod-01.conf
 ```
 
 If you don't have history, compare the current config with your HA peer (keeping in mind both may be compromised), or with the most recent backup taken before the exploitation window. Look closely at:

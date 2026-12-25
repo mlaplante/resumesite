@@ -112,7 +112,7 @@ def check_domain(domain: str) -> list[str]:
     try:
         answers = dns.resolver.resolve(domain, "MX", lifetime=10)
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer,
-            dns.resolver.LifetimeTimeout) as exc:
+            dns.resolver.NoNameservers, dns.resolver.LifetimeTimeout) as exc:
         return [f"ERROR: {type(exc).__name__}"]
     return [str(r.exchange).rstrip(".").lower() for r in answers]
 

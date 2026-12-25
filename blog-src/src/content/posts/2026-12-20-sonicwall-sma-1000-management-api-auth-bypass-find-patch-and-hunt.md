@@ -10,7 +10,7 @@ excerpt: "Remote access appliances are frequent targets for attackers. They sit 
 
 Remote access appliances are frequent targets for attackers. They sit on the network edge, they broker trust into the environment, and they often hold credentials for directory services, RADIUS, and certificate infrastructure. When one of them ships a critical authentication bypass in its management plane, the work isn't finished when you install the patch. You also need to find out whether someone got there first.
 
-On December 18, 2026, SonicWall released fixes for **CVE-2026-152654**, a critical vulnerability (CVSS 9.8) in **SMA 1000 Series** appliances. It is described as an **authentication bypass in the management console REST API**, and SonicWall says it is aware of **suspected exploitation attempts in the wild**.
+On December 17, 2026, SonicWall released fixes for **CVE-2026-152654**, a critical vulnerability (CVSS 9.8) in **SMA 1000 Series** appliances. It is described as an **authentication bypass in the management console REST API**, and SonicWall says it is aware of **suspected exploitation attempts in the wild**.
 
 This post is the playbook I'd hand my team this week. It has four phases: find every appliance, cut off management exposure, patch and verify, then hunt as if you were already hit.
 
@@ -109,8 +109,10 @@ def check(target: str) -> list[dict]:
     for port in MGMT_PORTS:
         try:
             cert = get_cert_subject(target, port)
-        except (OSError, ssl.SSLError):
-            continue  # Not reachable on this port: good
+        except ssl.SSLError:
+            cert = {}  # Port answered but TLS failed: still reachable
+        except OSError:
+            continue  # No connection on this port
         try:
             r = requests.get(f"https://{target}:{port}/", verify=False,
                              timeout=TIMEOUT, allow_redirects=False)

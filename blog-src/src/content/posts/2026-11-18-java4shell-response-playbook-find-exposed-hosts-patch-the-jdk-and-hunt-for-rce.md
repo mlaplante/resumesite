@@ -10,12 +10,12 @@ excerpt: "CISA is urging organizations to patch CVE-2026-114938, nicknamed \"Jav
 
 CISA is urging organizations to patch **CVE-2026-114938**, nicknamed "Java4Shell," right away. Here is what we know from the disclosure:
 
-- It affects **Oracle Java**.
+- It affects **Oracle Java**, and OpenJDK from 17.0.6 onward.
 - It is an **out-of-bounds write**, which is a memory-corruption bug.
 - It carries a **CVSS score of 8.1**.
 - Under certain conditions it can lead to **denial of service or remote code execution**.
 
-That is the whole public picture. The precise exploitation preconditions, the affected version ranges, and the fixed builds belong to Oracle's advisory. Pull those from the source rather than from social media. I won't guess at them here, and you shouldn't either.
+The [researchers' write-up](https://calif.io/java4shell) adds the preconditions: the bug is in the JVM's hardware-accelerated Base64 decoding, and it needs an x86-64 processor with AVX-512 VBMI support. The exact affected versions and fixed builds belong to Oracle's advisory and your OpenJDK distributor's. Pull those from the source rather than from social media.
 
 This is a runtime vulnerability, and that makes it a different kind of problem from Log4Shell. With Log4Shell, you hunted for a library inside your applications. With Java4Shell, you are hunting for the thing *underneath* your applications. That JVM often wasn't installed by your platform team. It came bundled inside a vendor installer, baked into a container base image, or dropped onto a build agent three years ago by someone who has since left.
 
@@ -25,13 +25,13 @@ So the job splits into three parts:
 2. **Inventory and patch** every JDK and JRE behind them, including the bundled and containerized ones.
 3. **Hunt** for signs that someone got there first.
 
-I'll use Jira, Jenkins, and Keycloak as running examples. They aren't singled out in the advisory. I picked them because they are the Java workloads most organizations expose, and each one sits on a pile of high-value secrets. Jira holds your project data. Jenkins holds your deployment credentials. Keycloak holds your identity plane. If any of these runs on a vulnerable JVM, it belongs at the top of your list.
+I'll use Jira, Jenkins, and Keycloak as running examples. The researchers list all three as exploitable without logging in. They are also the Java workloads most organizations expose, and each one sits on a pile of high-value secrets. Jira holds your project data. Jenkins holds your deployment credentials. Keycloak holds your identity plane. If any of these runs on a vulnerable JVM, it belongs at the top of your list.
 
 ## First, a Note on Scope: "Oracle Java" Isn't the Whole Story
 
 The advisory names Oracle Java. In practice, most of your fleet runs OpenJDK-based distributions: Eclipse Temurin, Amazon Corretto, Red Hat's build of OpenJDK, Azul Zulu, Microsoft's build, and others.
 
-These share a common codebase, but **don't assume either way** whether each one is affected. Each distributor publishes its own advisories and its own fixed builds on its own schedule. Your inventory should record **vendor and version**, not just version. You will be matching each JVM against a different vendor's bulletin.
+These share a common codebase, and the flaw is in it, so **assume each one is affected** until its distributor says otherwise. Each distributor publishes its own advisories and its own fixed builds on its own schedule. Your inventory should record **vendor and version**, not just version. You will be matching each JVM against a different vendor's bulletin.
 
 ## Step 1: Find What's Exposed
 
@@ -160,8 +160,9 @@ done
 echo "# running JVMs"
 for pid in $(pgrep -x java); do
   exe=$(readlink /proc/"$pid"/exe)
-  # Shared libs replaced on disk but still mapped in memory -> needs restart
-  stale=$(grep -cE '\.so.* \(deleted\)$' /proc/"$pid"/maps 2>/dev/null || true)
+  # libjvm.so replaced on disk but still mapped in memory -> needs restart
+  # (libraries like Netty delete their own temp .so files, so don't match every .so)
+  stale=$(grep -cE '/libjvm\.so.* \(deleted\)$' /proc/"$pid"/maps 2>/dev/null || true)
   cmd=$(tr '\0' ' ' < /proc/"$pid"/cmdline | cut -c1-150)
   printf '%s\trunning\tpid=%s\t%s\tstale_libs=%s\t%s\n' \
     "$host" "$pid" "$exe" "$stale" "$cmd"
@@ -237,7 +238,7 @@ If you build custom images `FROM` the official Keycloak image, rebuild once a ba
 jcmd "$PID" VM.version
 
 # Should return 0 for every java PID after restart
-grep -cE '\.so.* \(deleted\)$' /proc/"$PID"/maps
+grep -cE '/libjvm\.so.* \(deleted\)$' /proc/"$PID"/maps
 ```
 
 Re-run the inventory script fleet-wide after your patch window. "Patched" means **running build matches the fixed version AND stale_libs = 0**. Anything else is a ticket that stays open.
@@ -357,7 +358,7 @@ Some vendors will lag in shipping fixed bundled runtimes. In the meantime:
 - **Reduce reachability.** Jenkins controllers almost never need to face the internet. For Keycloak, end-user auth endpoints must be public, but `/admin` usually shouldn't be. Block it at the proxy.
 - **Tighten egress.** Default-deny outbound from these hosts, with an allowlist, turns many RCE scenarios from "full compromise" into "a crash you can investigate."
 - **Make crashes loud.** Alert on any JVM restart on Tier 1 and Tier 2 services until you're patched.
-- **Don't lean on a WAF.** Without published exploit details, there's no reliable signature. Treat any vendor "virtual patch" claims as supplementary, not as a substitute for the fix.
+- **Don't lean on a WAF.** The researchers published a standalone trigger but withheld the application-specific exploit chains, so don't count on a reliable signature. Treat any vendor "virtual patch" claims as supplementary, not as a substitute for the fix.
 
 ## The Takeaway
 
