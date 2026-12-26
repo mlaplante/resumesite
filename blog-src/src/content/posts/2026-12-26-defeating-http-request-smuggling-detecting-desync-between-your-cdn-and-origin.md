@@ -40,7 +40,7 @@ Walking through it:
 3. The trailing `G` stays in the connection buffer.
 4. The next request that CDN sends down that connection, perhaps from an unrelated user, arrives as `GGET /account HTTP/1.1...`.
 
-The attacker usually replaces `G` with a full prefix, such as a request to an internal path or one with a header that captures the victim's request body. The "GPOST" and "GGET" artifacts are a classic fingerprint in origin logs, and we'll hunt for them below.
+The attacker usually replaces `G` with a full prefix, such as a request to an internal path or one with an oversized `Content-Length` that captures the victim's request as its body. The "GPOST" and "GGET" artifacts are a classic fingerprint in origin logs, and we'll hunt for them below.
 
 ## H2.CL: the downgrade problem
 
@@ -56,13 +56,12 @@ content-type      application/x-www-form-urlencoded
 content-length    0
 
 GET /admin/export HTTP/1.1
-Host: www.example.com
 X-Ignore: x
 ```
 
-The HTTP/2 layer delivers a DATA frame containing the second request, so the CDN sees a perfectly valid HTTP/2 message. It downgrades the request to HTTP/1.1 and forwards `Content-Length: 0`. The origin dutifully reads zero body bytes, then treats the DATA payload as the start of the **next** request on the connection. The result is typically response queue poisoning: the victim receives the response to the attacker's smuggled request.
+The HTTP/2 layer delivers a DATA frame containing the second request. The spec calls that length mismatch malformed, but a CDN that skips the check sees one ordinary HTTP/2 message. It downgrades the request to HTTP/1.1 and forwards `Content-Length: 0`. The origin dutifully reads zero body bytes, then treats the DATA payload as the start of the **next** request on the connection. The last line, `X-Ignore: x`, is left unterminated, so it swallows the victim's request line while the victim's headers complete the attacker's request. The victim then receives the response to the attacker's smuggled request. If the attacker smuggles a complete request instead of a prefix, the result is response queue poisoning, where the CDN starts matching responses to the wrong requests.
 
-Related H2 downgrade issues share the same root cause: CRLF injection inside header values (legal in HTTP/2's binary framing, catastrophic after downgrade), and a `transfer-encoding` header that HTTP/2 forbids but some proxies pass through anyway.
+Related H2 downgrade issues share the same root cause: CRLF injection inside header values (HTTP/2's binary framing can carry those bytes, the spec forbids them, and they're catastrophic if they survive the downgrade), and a `transfer-encoding` header that HTTP/2 forbids but some proxies pass through anyway.
 
 ## Step 1: Make your origin tell you what it saw
 
@@ -83,7 +82,7 @@ access_log /var/log/nginx/smuggle_audit.json smuggle_audit;
 
 Two fields here deserve a note:
 
-- **`req_id`**: have the CDN inject a unique request ID header (most can). A smuggled request never passed through the CDN's header injection, so it arrives with no ID or a mismatched one. That gives you a strong correlation signal later.
+- **`req_id`**: have the CDN inject a unique request ID header (most can) and overwrite any value the client sent. A complete smuggled request never passed through the CDN's header injection, so it arrives with no ID or one the CDN never issued. A smuggled *prefix* absorbs the victim's headers, so it arrives with the victim's real ID attached to a URI the CDN never saw under that ID. Checking both the ID and the URI gives you a correlation signal later.
 - **`conn` and `conn_reqs`**: these let you pivot to "what else happened on this upstream connection?", which is exactly the question during an investigation.
 
 ## Step 2: Reject ambiguity at the origin
@@ -112,7 +111,7 @@ server {
 }
 ```
 
-The `odd_te` map matters because the most common CL.TE bypasses are TE obfuscations such as `Transfer-Encoding: xchunked`, a tab before the value, or `Transfer-Encoding : chunked`. Anything that isn't exactly `chunked` or absent gets rejected.
+The `odd_te` map matters because the most common CL.TE bypasses are TE obfuscations such as `Transfer-Encoding: xchunked` or a tab before the value. Anything that isn't `chunked` (in any letter case) or absent gets rejected, often by nginx's own `501` before the map is consulted. The map can't see `Transfer-Encoding : chunked`, with a space before the colon. nginx 1.21.1 and later rejects that request on its own, as it does one carrying both framing headers. Older versions drop the misspelled header by default, so upgrade if you're behind.
 
 ## Step 3: Normalize at the edge
 
@@ -154,7 +153,7 @@ NginxAudit_CL
 | order by hits desc
 ```
 
-This query looks for malformed or unexpected HTTP methods and non-origin-form request targets at the origin, which catch the `GPOST` and `GGET` artifacts left behind when a smuggled prefix merges with a victim's request line.
+This query looks for unexpected HTTP methods at the origin, which catch the `GPOST` and `GGET` artifacts left behind when a smuggled prefix merges with a victim's request line. It also returns requests nginx couldn't parse, which it logs with an empty method and URI.
 
 ```kql
 let valid_methods = dynamic(["GET","POST","HEAD","PUT","PATCH","DELETE","OPTIONS"]);
@@ -168,24 +167,25 @@ NginxAudit_CL
 | order by events desc
 ```
 
-This query looks for "orphan" origin requests that have no matching entry in the CDN's access logs. Smuggled requests never passed through the CDN, so they arrive without a legitimate request ID. The time window is shifted back ten minutes to absorb ingestion lag.
+This query looks for origin requests that don't match the CDN's access logs, in two ways. "Orphans" have a request ID the CDN never logged, which is what a complete smuggled request looks like. "Mismatches" have a real ID but a different URI, which is what a smuggled prefix looks like after it absorbs a victim's headers. An ID check alone misses the second kind. The origin window is shifted back ten minutes to absorb ingestion lag, and the CDN window is wider on both sides so requests at the edges still match.
 
 ```kql
-let cdn_ids = CdnAccess_CL
-    | where TimeGenerated between (ago(2h) .. ago(10m))
-    | distinct req_id_s;
+let cdn = CdnAccess_CL
+    | where TimeGenerated > ago(130m)
+    | summarize cdn_uri = take_any(uri_s) by req_id_s;
 NginxAudit_CL
 | where TimeGenerated between (ago(2h) .. ago(10m))
 | where uri_s !startswith "/healthz"
-| join kind=leftanti cdn_ids on req_id_s
-| summarize orphans = count(),
+| join kind=leftouter cdn on req_id_s
+| where isempty(cdn_uri) or cdn_uri != uri_s
+| summarize orphans = countif(isempty(cdn_uri)),
+            mismatches = countif(isnotempty(cdn_uri)),
             sample_uris = make_set(uri_s, 5),
             conns = dcount(conn_s)
     by bin(TimeGenerated, 10m)
-| where orphans > 0
 ```
 
-Expect some false positives from health checks, internal tooling, and anything that hits the origin directly. Allowlist those sources rather than disabling the rule, because direct-to-origin traffic is worth knowing about anyway.
+Expect some false positives from health checks, internal tooling, and anything that hits the origin directly. Allowlist those sources rather than disabling the rule, because direct-to-origin traffic is worth knowing about anyway. If your CDN rewrites paths, log the rewritten URI on its side, or every rewritten request will show up as a mismatch.
 
 ### Splunk
 
@@ -218,7 +218,7 @@ signal_A: origin request has (Content-Length AND Transfer-Encoding)
 signal_B: origin request method not in allowed set
           OR request target does not begin with "/"
 signal_C: origin request ID has no matching CDN log entry
-          within +/- 60 seconds
+          within +/- 60 seconds, OR the matching entry has a different URI
 
 ALERT(high)   if count(distinct signals) >= 2 for the same source IP or upstream connection
 ALERT(medium) if signal_A fires from an IP never seen before
@@ -226,14 +226,15 @@ ALERT(medium) if signal_A fires from an IP never seen before
 
 ## Step 5: Actively test your own stack
 
-Passive detection is half the job. You should also probe your own environment on a schedule, ideally against staging, because a bad probe can disturb shared upstream connections in production. The following timing probe tests for CL.TE. A fast `400` means something in the chain rejected the ambiguity, which is what you want. A hang means the CDN and origin disagree about framing.
+Passive detection is half the job. You should also probe your own environment on a schedule, ideally against staging, because a bad probe can disturb shared upstream connections in production. The following timing probe tests for CL.TE. A fast `400` means something in the chain rejected the request, so this probe found no CL.TE. It doesn't clear the reverse case, TE.CL, because a front end that trusts chunked also rejects this probe quickly (`X` isn't a valid chunk size). A hang, or an error such as a `504` that only arrives after several seconds, suggests the CDN and origin disagree about framing.
 
 ```python
 import socket
 import ssl
 import time
 
-def probe_cl_te(host: str, path: str = "/", port: int = 443, timeout: float = 10.0):
+def probe_cl_te(host: str, path: str = "/", port: int = 443, timeout: float = 10.0,
+                slow_after: float = 3.0):
     """Timing probe for CL.TE. Only run against systems you own or are authorized to test."""
     body = b"1\r\nA\r\nX"
     request = (
@@ -258,13 +259,17 @@ def probe_cl_te(host: str, path: str = "/", port: int = 443, timeout: float = 10
                         "elapsed": round(time.monotonic() - start, 2)}
 
     status_line = data.split(b"\r\n", 1)[0].decode(errors="replace")
-    return {"result": status_line, "elapsed": round(time.monotonic() - start, 2)}
+    elapsed = round(time.monotonic() - start, 2)
+    if elapsed >= slow_after:
+        # The CDN may give up on the origin before our own timeout and send a 502/504
+        return {"result": f"SLOW ({status_line}) - possible CL.TE desync", "elapsed": elapsed}
+    return {"result": status_line, "elapsed": elapsed}
 
 if __name__ == "__main__":
     print(probe_cl_te("staging.example.com"))
 ```
 
-The logic: a CL-preferring CDN forwards only the first 4 bytes (`1\r\nA`). A TE-preferring origin then waits for the rest of the chunk, which never arrives, so the request hangs until timeout. Run the probe in CI against staging after any CDN config change, origin upgrade, or proxy swap, since those are the moments when parser behavior drifts.
+The logic: a CL-preferring CDN forwards only the first 4 bytes (`1\r\nA`). A TE-preferring origin then waits for the rest of the chunk, which never arrives, so the request hangs until something times out. Set `slow_after` well above your normal response time and below the CDN's origin timeout. Run the probe in CI against staging after any CDN config change, origin upgrade, or proxy swap, since those are the moments when parser behavior drifts.
 
 For H2.CL, use a purpose-built tool such as Burp's HTTP Request Smuggler extension, or an HTTP/2 client library that lets you send a mismatched `content-length`. Standard clients "helpfully" fix the header for you, which defeats the test.
 
@@ -276,6 +281,6 @@ For H2.CL, use a purpose-built tool such as Burp's HTTP Request Smuggler extensi
 4. **Prefer HTTP/2 or HTTP/3 to the origin** where the stack supports it. No downgrade means no H2.CL.
 5. **Deploy the three detections** and tune out health checks and internal traffic in the first week.
 6. **Schedule the probe** against staging in CI, and re-run it after every infrastructure change.
-7. **If you can't fix a vulnerable hop quickly**, disable upstream connection reuse for that path. It costs latency, but it makes the attack impractical while you fix the real problem.
+7. **If you can't fix a vulnerable hop quickly**, disable upstream connection reuse for that path. It costs latency, but it stops one user's request from poisoning another's while you fix the real problem. It doesn't stop request tunnelling, where an attacker hides a second request inside their own to get past front-end controls.
 
 Request smuggling is a systems-integration bug, and no single product "has" it. The defense is the same: make every parser in the chain agree, and instrument the seams so you can tell when they stop agreeing.
