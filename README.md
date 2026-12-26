@@ -91,9 +91,12 @@ resumesite/
 │   └── schema.sql                  # D1 table + indexes
 ├── scripts/                        # AI blog draft generators
 │   ├── lib/blog-post.js            # Shared mode/dedupe/frontmatter logic
-│   ├── check-claims.js             # Lists a draft's doubtful claims
+│   ├── check-claims.js             # Lists a draft's doubtful claims, looks them up with --fix
+│   ├── apply-claims.js             # Applies the corrections and writes the PR comment
+│   ├── push-corrections.sh         # Pushes them to the draft's PR, if it is still unpublished
+│   ├── dispatch-draft-checks.sh    # Starts CI on a branch pushed by a workflow
 │   ├── lib/news.js                 # Security-news RSS/Atom feeds for topic grounding
-│   ├── lib/anthropic.js            # Claude client (Opus 5.5 -> Sonnet 5.5)
+│   ├── lib/anthropic.js            # Claude client (Opus 5.6 -> Sonnet 5.5)
 │   ├── lib/provider-chain.js       # Ordered provider fallback
 │   ├── generate-post-chain.js      # Daily workflow: Claude, then Gemini
 │   ├── generate-post.js            # Anthropic Claude (manual)
@@ -280,22 +283,49 @@ or slugs — the pipeline once published the same post twice ten days apart.
 
 ### Claims check on drafts
 
-After the daily workflow opens a draft PR, a separate `check-claims` job reads
-the draft and comments with the claims that look doubtful: commands, flags,
-APIs, queries, versions and vendor facts, each with its line number and what
-would settle it. It looks for the error types the audits in
-`docs/content-accuracy-audit*.md` found. It only flags: it never edits the post
-or blocks the merge, and if it can't finish, the comment says the post was not
-checked.
+After the daily workflow opens a draft PR, two more jobs check it:
+
+1. **`check-claims`** works in at most two rounds. It reads the whole post and
+   lists the claims that look doubtful (commands, flags, APIs, queries, versions
+   and vendor facts, using the error types the audits in
+   `docs/content-accuracy-audit*.md` found), looks each one up on the web, and
+   corrects what a source shows is wrong. Then it reads the corrected post again
+   and does the same with what that finds. It stops early when a read finds
+   nothing new.
+2. **`correct-draft`** pushes the corrections as a second commit on the draft's
+   PR, starts the PR's checks again, and comments with what changed, why, and
+   what is left to settle by hand. Nothing reads the post again after the second
+   round's corrections, and the comment says which those are.
+
+A correction goes in only when:
+
+- it cites a page that was opened during the run, and the words it quotes are
+  really on that page (compared in code, not by the model);
+- a separate review, which sees the page text around the quote, agrees that it
+  supports every detail of the new wording;
+- the edit is small and stays in the body: no title or frontmatter changes, new
+  links, HTML or code fences (`scripts/lib/claims-fix.js`).
+
+Everything else stays unchanged and is listed in the comment, with the suggested
+text when there is one. That includes flaws in a post's own script or query that
+no page describes. The check can miss errors, so the draft still needs a read.
+
+The two jobs are split on purpose. The first reads untrusted text (the draft and
+web pages) with the API key, so it has no write access. The second can push, so
+it has no key, runs no model and installs nothing. It leaves the draft alone if
+the post is already on `master`, the PR is closed, or the branch has moved.
 
 ```bash
-node scripts/check-claims.js blog-src/src/content/posts/<post>.md  # one paid request
+node scripts/check-claims.js blog-src/src/content/posts/<post>.md               # one paid request, prints the list
+node scripts/check-claims.js blog-src/src/content/posts/<post>.md --fix out.json  # several, writes proposals, edits nothing
 ```
 
-It uses the same models as the generator (`scripts/lib/anthropic.js`) at medium
-effort, without web access, so it can say that a vendor fact needs confirming
-but can't confirm it. Each comment ends with what that check cost. To turn it
-off, remove the `check-claims` job from `generate-blog-post.yml`.
+Reading the post and reviewing the fixes use the generator's model (Opus 5.6,
+`scripts/lib/anthropic.js`) at medium effort. Looking claims up and writing the
+fixes uses `CLAIMS_FIX_MODEL` (Sonnet 5.6), falling back to Sonnet 5.5. No new
+step starts once a draft's check has cost `CLAIMS_BUDGET_USD` (0 only lists the
+claims). Both are set in `generate-blog-post.yml`, and each comment ends with
+what that draft's check cost. To turn it all off, remove both jobs.
 
 ### Backfilling `updated:` on heavily-edited posts
 
@@ -344,7 +374,7 @@ The site deploys to **Cloudflare** as a Worker plus static assets:
 | `ci.yml`                       | PRs / push to master | ESLint, Worker + lib tests, Astro typecheck, full build, Lighthouse audit |
 | `codeql.yml`                   | PRs / push / weekly  | CodeQL static analysis of the Worker and scripts |
 | `dependabot-auto-merge.yml`    | Dependabot PRs       | Flag minor/patch dependency PRs for auto-merge |
-| `generate-blog-post.yml`       | Worker cron / daily  | Generate an AI blog draft (Claude, then Gemini) and open a PR for review, with a comment listing doubtful claims; merging the PR publishes it. Dispatched daily at 07:23 UTC by the Worker's cron trigger; the GitHub `schedule:` is a backup that skips itself if today's draft exists |
+| `generate-blog-post.yml`       | Worker cron / daily  | Generate an AI blog draft (Claude, then Gemini) and open a PR for review, correct the claims a source shows are wrong, and list the rest in a comment; merging the PR publishes it. Dispatched daily at 07:23 UTC by the Worker's cron trigger; the GitHub `schedule:` is a backup that skips itself if today's draft exists |
 | `gitleaks.yml`                 | PRs / push to master | Secret scanning over the full git history |
 | `link-check.yml`               | Weekly / manual      | Dead-link sweep of blog content; files an issue with the report |
 | `lint-workflows.yml`           | Workflow changes     | actionlint + zizmor security audit of workflow YAML |

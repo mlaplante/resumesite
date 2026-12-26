@@ -119,7 +119,7 @@ jobs:
           restore-keys: |
             blog-embeddings-
 
-      # Provider order: Claude Opus 5.5 -> Claude Sonnet 5.5 -> the Gemini
+      # Provider order: Claude Opus 5.6 -> Claude Sonnet 5.5 -> the Gemini
       # chain (scripts/lib/provider-chain.js). GEMINI_API_KEY stays required:
       # it powers dedupe embeddings and the final fallback.
       - name: Generate blog post draft
@@ -209,7 +209,7 @@ jobs:
 
           ### To publish:
           1. Review and edit the post in \`${DRAFT_FILE}\`
-          2. Read the claims check, which arrives as a comment within a few minutes
+          2. Read the claims check, which arrives as a comment within about 45 minutes. It corrects what it can prove wrong, in a second commit, and lists what is left for you
           3. Add appropriate tags in the frontmatter
           4. Merge this PR
 
@@ -249,48 +249,25 @@ jobs:
             echo "::error::Could not open the draft PR; $BRANCH is pushed, so open it manually."
             exit 1
           fi
-          # Starts the check-claims job below, even if a dispatch fails here.
+          # Starts the claims jobs below, even if a dispatch fails here.
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
 
-          # Pushes and PRs made with GITHUB_TOKEN start no workflow runs, so on
-          # its own this PR would get no CI at all: no content-schema/dedupe
-          # tests, no build, no spell check. workflow_dispatch is the one event
-          # GITHUB_TOKEN may still trigger, and the runs report their checks
-          # on the branch's head commit, which is the PR's.
-          # Retry transient API errors, and attempt every dispatch before failing
-          # so one bad response can't leave the PR without its other checks.
-          dispatch() {
-            local attempt
-            for attempt in 1 2 3 4; do
-              gh workflow run "$@" && return 0
-              echo "::warning::gh workflow run $1 failed (attempt $attempt of 4)"
-              [ "$attempt" -lt 4 ] && sleep $((attempt * 15))
-            done
-            echo "::error::Could not dispatch $1; run it manually on $BRANCH"
-            return 1
-          }
-          dispatch_failed=0
-          for wf in ci.yml typos.yml; do
-            dispatch "$wf" --ref "$BRANCH" || dispatch_failed=1
-          done
-          # base=master scopes the secret scan to this PR's commits; without it
-          # a dispatched gitleaks run scans every branch's full history.
-          dispatch gitleaks.yml --ref "$BRANCH" -f base=master || dispatch_failed=1
-          exit "$dispatch_failed"
+          # GITHUB_TOKEN pushes start no workflow runs, so the PR's checks have
+          # to be started by hand; the script says why.
+          scripts/dispatch-draft-checks.sh "$BRANCH"
 
-  # Lists the draft's doubtful claims in a comment on its PR. Advisory only: it
-  # never edits the post, and continue-on-error keeps a failure here from
-  # marking the run red. A job of its own so the draft PR is already open before
-  # it starts, and so it holds no `contents: write`.
+  # Lists the draft's doubtful claims, looks them up on the web, and hands the
+  # corrections to the next job. Reads untrusted text (the draft and web pages)
+  # with the API key at hand, so it holds no write access at all.
+  # continue-on-error keeps a failure here from marking the run red.
   check-claims:
     needs: generate
     if: ${{ !cancelled() && needs.generate.outputs.branch != '' }}
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 15
+    timeout-minutes: 50
     permissions:
       contents: read  # check out the draft
-      pull-requests: write  # comment on its PR
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -307,15 +284,69 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # One paid request per draft (a second only if the first model fails).
-      # The reply is capped at POST_MAX_TOKENS in scripts/lib/anthropic.js.
-      - name: Check the draft's claims
-        timeout-minutes: 10
+      # Paid. At most two rounds: read the post, look up and fix what is wrong,
+      # read it again, fix again, stop. No new step starts once the draft has
+      # cost CLAIMS_BUDGET_USD, though the step under way can go past it. Set it
+      # to 0 to only list claims. The reads stay on the generator's model.
+      - name: Check the draft's claims and look them up
+        timeout-minutes: 45
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_POST_EFFORT: medium
+          CLAIMS_BUDGET_USD: '2.00'
+          CLAIMS_FIX_MODEL: claude-sonnet-5-6
           DRAFT_FILE: ${{ needs.generate.outputs.draft_file }}
-        run: node scripts/check-claims.js "$DRAFT_FILE" "$RUNNER_TEMP/claims.md"
+        run: node scripts/check-claims.js "$DRAFT_FILE" --fix "$RUNNER_TEMP/claims.json"
+
+      - name: Hand over the corrections
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claims
+          path: ${{ runner.temp }}/claims.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Applies the corrections to the draft, pushes them to its PR, and comments
+  # with what changed and why. Holds write access, so it has no API key, runs no
+  # model and installs nothing: scripts/apply-claims.js checks every edit again.
+  # It only ever touches a post that isn't on master yet.
+  correct-draft:
+    needs: [generate, check-claims]
+    if: ${{ !cancelled() && needs.generate.outputs.branch != '' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      contents: write  # push the corrections to the draft branch
+      pull-requests: write  # comment on its PR
+      actions: write  # start the PR's checks again after the push
+    env:
+      BRANCH: ${{ needs.generate.outputs.branch }}
+      DRAFT_FILE: ${{ needs.generate.outputs.draft_file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.generate.outputs.branch }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          check-latest: true
+          package-manager-cache: false
+
+      - name: Get the corrections
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: claims
+          path: ${{ runner.temp }}/claims
+
+      - name: Apply and push the corrections
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/push-corrections.sh "$RUNNER_TEMP/claims/claims.json"
 
       # Runs even when a step above failed, so a check that never happened
       # can't be mistaken for a clean one.
@@ -323,11 +354,19 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ needs.generate.outputs.branch }}
+          DRAFT_SHA: ${{ steps.push.outputs.draft_sha }}
+          COMMIT_SHA: ${{ steps.push.outputs.commit_sha }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ steps.push.outputs.commit_sha }}
+          PUSH_PROBLEM: ${{ steps.push.outputs.problem }}
+          CHECKS_FAILED: ${{ steps.push.outputs.checks_failed }}
         run: |
-          if [ ! -s "$RUNNER_TEMP/claims.md" ]; then
+          comment="$RUNNER_TEMP/comment.md"
+          if ! node scripts/apply-claims.js "$RUNNER_TEMP/claims/claims.json" "$DRAFT_FILE" "$comment"; then
             printf '%s\n\n%s\n' '## Claims to check before you publish' \
               "**The claims check didn't run, so this post has not been checked.** The run log has the details." \
-              > "$RUNNER_TEMP/claims.md"
+              > "$comment"
           fi
-          gh pr comment "$BRANCH" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/claims.md"
+          if [ "$CHECKS_FAILED" = "true" ]; then
+            printf '\n%s\n' "**This pull request's checks didn't start again after the corrections.** Run CI, Spell Check and Secret Scan on the branch by hand." >> "$comment"
+          fi
+          gh pr comment "$BRANCH" --repo "$GITHUB_REPOSITORY" --body-file "$comment"

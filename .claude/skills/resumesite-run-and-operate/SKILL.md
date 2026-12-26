@@ -150,7 +150,7 @@ know which one you're invoking:
 
 | | Manual (`npm run blog:draft:*`) | Scheduled (`generate-blog-post.yml`) |
 |---|---|---|
-| Provider | Anthropic Claude, via `scripts/generate-post.js` (Opus 5.5 → Sonnet 5.5, see `scripts/lib/anthropic.js`) | `scripts/generate-post-chain.js`: Claude Opus 5.5 → Claude Sonnet 5.5 → Gemini (`GEMINI_MODEL: 'gemini-2.5-flash'` chain); Gemini always supplies dedupe embeddings |
+| Provider | Anthropic Claude, via `scripts/generate-post.js` (Opus 5.6 → Sonnet 5.5, see `scripts/lib/anthropic.js`) | `scripts/generate-post-chain.js`: Claude Opus 5.6 → Claude Sonnet 5.5 → Gemini (`GEMINI_MODEL: 'gemini-2.5-flash'` chain); Gemini always supplies dedupe embeddings |
 | Modes | `git`, `topic` only (**no `auto`** — `supportsAuto: false` in the script) | `auto` (default), `topic`, `git`, chosen by `workflow_dispatch` input or the cron default |
 | Trigger | You, locally | Cron `0 8 * * *` (daily, UTC) **or** manual `workflow_dispatch` |
 | Where it writes | `blog-src/src/content/posts/<generated-filename>` — **directly into `posts/`, not `drafts/`** | Same: `blog-src/src/content/posts/` |
@@ -173,9 +173,11 @@ The scheduled workflow (`generate-blog-post.yml`):
 2. If a new file under `blog-src/src/content/posts/` shows up in
    `git status --porcelain`, it sanitizes the extracted `title:` for shell
    safety, creates branch `blog/draft-<date>-<slug>`, commits, pushes, and
-   opens a PR against `master` labeled `blog-draft`. A separate `check-claims`
-   job then comments on that PR with the draft's doubtful claims
-   (`scripts/check-claims.js`; advisory, it never blocks).
+   opens a PR against `master` labeled `blog-draft`. Two more
+   jobs, `check-claims` and `correct-draft`, then check the draft in at most
+   two rounds, push the corrections a source backs as a second commit, and
+   comment with what changed and what is left (advisory, they never block; see
+   "Claims check on drafts" in the README).
 3. **The PR body says outright: "the post is written directly into `posts/`,
    so merging this PR publishes and deploys it to the site."** There is no
    separate promotion step for this pipeline — merge = publish. Reviewing and

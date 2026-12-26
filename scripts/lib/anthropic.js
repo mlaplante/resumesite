@@ -8,28 +8,29 @@
  *
  * Environment:
  *   ANTHROPIC_API_KEY          - required (read by the SDK)
- *   ANTHROPIC_MODEL            - optional, defaults to "claude-opus-5-5"
+ *   ANTHROPIC_MODEL            - optional, defaults to "claude-opus-5-6"
  *   ANTHROPIC_FALLBACK_MODELS  - optional, comma-separated, defaults to "claude-sonnet-5-5"
  *   ANTHROPIC_POST_EFFORT      - optional, effort for full posts, defaults to "high"
  */
 
 import Anthropic from '@anthropic-ai/sdk';
 
-const PRIMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-opus-5-5';
+const PRIMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-opus-5-6';
 const FALLBACK_MODELS = (process.env.ANTHROPIC_FALLBACK_MODELS || 'claude-sonnet-5-5')
   .split(',').map(s => s.trim()).filter(Boolean);
 export const MODELS = [PRIMARY_MODEL, ...FALLBACK_MODELS.filter(m => m !== PRIMARY_MODEL)];
 
-// Opus 5.5 and Sonnet 5.5 always think, and thinking tokens count against
+// Opus 5.6 and Sonnet 5.5 always think, and thinking tokens count against
 // `max_tokens`. The 100-120 token budgets the topic picker asks for (sized for
 // Gemini with thinking disabled) would be spent before any answer is written,
 // so every request gets at least this much room.
 export const MIN_MAX_TOKENS = 4000;
 
-// A full post with code examples runs 9-11k characters (~3k tokens) plus
-// thinking. 16k is the largest budget that stays comfortably inside the SDK's
-// non-streaming HTTP timeout.
-export const POST_MAX_TOKENS = 16000;
+// A full post runs 15-23k characters (~4-6k tokens) plus thinking. At 16k, three
+// of the five drafts from 2026-12-22 to 12-26 were cut off on Opus and written
+// by Sonnet instead. Requests are streamed, so a budget this size can't hit an
+// HTTP timeout.
+export const POST_MAX_TOKENS = 32000;
 
 // Calls asking for fewer tokens than this are short structured replies (topic
 // picks): low effort is enough and keeps thinking from eating the budget.
@@ -50,7 +51,7 @@ export class AnthropicUnavailableError extends Error {
 
 export function requestParams({ model, system, user, maxTokens }) {
   const short = maxTokens !== undefined && maxTokens < SHORT_CALL_TOKENS;
-  // `temperature` is deliberately not forwarded: Opus 5.5 rejects it outright
+  // `temperature` is deliberately not forwarded: Opus 5.6 rejects it outright
   // and Sonnet 5.5 rejects any non-default value.
   return {
     model,
@@ -93,7 +94,7 @@ export function createGenerate({ client, models = MODELS, onServed = () => {}, o
       let message;
       try {
         // The SDK already retries 408/409/429/5xx and connection errors.
-        message = await resolvedClient.messages.create(requestParams({ model, system, user, maxTokens }));
+        message = await resolvedClient.messages.stream(requestParams({ model, system, user, maxTokens })).finalMessage();
       } catch (err) {
         const reason = `[${model}] ${err.status ?? 'error'}: ${err.message}`;
         causes.push(reason);
@@ -127,6 +128,14 @@ export function createGenerate({ client, models = MODELS, onServed = () => {}, o
       { causes },
     );
   };
+}
+
+// One raw request, for callers that run their own tool loop
+// (scripts/lib/claims-lookup.js). Streamed, because a turn that reads web pages
+// can outlast an idle HTTP connection.
+export function createSend() {
+  const client = new Anthropic({ maxRetries: 2, timeout: 10 * 60 * 1000 });
+  return (params) => client.messages.stream(params).finalMessage();
 }
 
 export const generate = createGenerate();

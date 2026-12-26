@@ -7,7 +7,7 @@
  *   node scripts/generate-post.js git           # from recent git activity
  *   node scripts/generate-post.js topic "..."   # on a specific topic
  *
- * The Claude transport (Opus 5.5 -> Sonnet 5.5 fallback, stop-reason
+ * The Claude transport (Opus 5.6 -> Sonnet 5.5 fallback, stop-reason
  * enforcement) lives in scripts/lib/anthropic.js. The daily workflow uses
  * scripts/generate-post-chain.js, which adds Gemini as a final fallback.
  *

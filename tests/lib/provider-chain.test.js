@@ -9,7 +9,7 @@ import {
 } from '../../scripts/lib/anthropic.js';
 import { createProviderChain } from '../../scripts/lib/provider-chain.js';
 
-const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
+const MODELS = ['claude-opus-5-6', 'claude-sonnet-5-5'];
 
 function message({ stop_reason = 'end_turn', text = 'TITLE: A Post\n\nBody.', stop_details = null } = {}) {
   return {
@@ -33,7 +33,8 @@ function fakeClient(...responses) {
     if (next instanceof Error) throw next;
     return next;
   });
-  return { client: { messages: { create } }, create };
+  const stream = (params) => ({ finalMessage: () => create(params) });
+  return { client: { messages: { stream } }, create };
 }
 
 beforeEach(() => {
@@ -69,8 +70,8 @@ describe('anthropic generate', () => {
 
     await expect(generate({ system: 's', user: 'u' })).resolves.toBe('hello');
     expect(create).toHaveBeenCalledTimes(1);
-    expect(create.mock.calls[0][0].model).toBe('claude-opus-5-5');
-    expect(onServed).toHaveBeenCalledWith('claude-opus-5-5');
+    expect(create.mock.calls[0][0].model).toBe('claude-opus-5-6');
+    expect(onServed).toHaveBeenCalledWith('claude-opus-5-6');
   });
 
   it('falls back to Sonnet when Opus errors', async () => {
@@ -112,13 +113,13 @@ describe('createProviderChain', () => {
     const first = vi.fn(async () => 'a');
     const second = vi.fn(async () => 'b');
     const chain = createProviderChain([
-      { name: 'anthropic', generate: first, currentModel: () => 'claude-opus-5-5' },
+      { name: 'anthropic', generate: first, currentModel: () => 'claude-opus-5-6' },
       { name: 'gemini', generate: second },
     ]);
 
     await expect(chain.generate({})).resolves.toBe('a');
     expect(second).not.toHaveBeenCalled();
-    expect(chain.lastServed()).toEqual({ provider: 'anthropic', model: 'claude-opus-5-5' });
+    expect(chain.lastServed()).toEqual({ provider: 'anthropic', model: 'claude-opus-5-6' });
   });
 
   it('falls back and stays on the fallback for the rest of the run', async () => {

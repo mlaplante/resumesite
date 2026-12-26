@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import {
+  CHECK_MAX_TOKENS,
   CLAIMS_SYSTEM,
   MAX_CLAIMS,
   checkClaims,
@@ -117,8 +118,8 @@ describe('rendering', () => {
 
   it('adds up what every billed response cost', () => {
     const usage = { input_tokens: 10_000, output_tokens: 8_000 };
-    expect(costNote([{ model: 'claude-opus-5-5', usage }])).toContain('about $0.20');
-    expect(costNote([{ model: 'claude-opus-5-5', usage }, { model: 'claude-sonnet-5-5', usage }])).toContain('about $0.30');
+    expect(costNote([{ model: 'claude-opus-5-6', usage }])).toContain('about $0.20');
+    expect(costNote([{ model: 'claude-opus-5-6', usage }, { model: 'claude-sonnet-5-5', usage }])).toContain('about $0.30');
     expect(costNote([{ model: 'some-new-model', usage }])).not.toContain('$');
     expect(costNote([])).toBe('');
   });
@@ -128,7 +129,7 @@ describe('checkClaims', () => {
   it('sends the whole post and reports what came back', async () => {
     const generate = vi.fn(async () => reply(claim()));
     const { ok, report } = await checkClaims({ post: POST, generate, today });
-    expect(generate).toHaveBeenCalledWith({ system: CLAIMS_SYSTEM, user: claimsPrompt(POST, { today }) });
+    expect(generate).toHaveBeenCalledWith({ system: CLAIMS_SYSTEM, user: claimsPrompt(POST, { today }), maxTokens: CHECK_MAX_TOKENS });
     expect(ok).toBe(true);
     expect(report).toContain('Line 8');
   });
@@ -153,15 +154,15 @@ describe('checkClaims', () => {
     });
     const calls = [];
     const generate = createGenerate({
-      client: { messages: { create } },
-      models: ['claude-opus-5-5', 'claude-sonnet-5-5'],
+      client: { messages: { stream: (params) => ({ finalMessage: () => create(params) }) } },
+      models: ['claude-opus-5-6', 'claude-sonnet-5-5'],
       onMessage: (model, message) => calls.push({ model, usage: message.usage }),
     });
     const { ok, report } = await checkClaims({ post: POST, generate, today, calls });
     expect(ok).toBe(false);
     expect(calls).toHaveLength(1);
     expect(report).toContain('has not been checked');
-    expect(report).toContain('claude-opus-5-5');
+    expect(report).toContain('claude-opus-5-6');
     expect(report).not.toContain('credit balance');
   });
 });
