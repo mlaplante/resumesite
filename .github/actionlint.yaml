@@ -1,0 +1,7 @@
+# The newest actionlint release (1.7.12) doesn't know this permission yet. GitHub
+# accepts it, and the dashboard report needs it to count Dependabot alerts.
+# Remove this file once a release knows it.
+paths:
+  .github/workflows/repostatus.yml:
+    ignore:
+      - '^unknown permission scope "vulnerability-alerts"\.'
