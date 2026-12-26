@@ -129,4 +129,12 @@ export function createGenerate({ client, models = MODELS, onServed = () => {}, o
   };
 }
 
+// One raw request, for callers that run their own tool loop
+// (scripts/lib/claims-lookup.js). Streamed, because a turn that reads web pages
+// can outlast an idle HTTP connection.
+export function createSend() {
+  const client = new Anthropic({ maxRetries: 2, timeout: 10 * 60 * 1000 });
+  return (params) => client.messages.stream(params).finalMessage();
+}
+
 export const generate = createGenerate();

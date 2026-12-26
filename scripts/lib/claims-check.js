@@ -3,7 +3,8 @@
  * post that look doubtful, and renders them as a pull request comment.
  *
  * It only flags. The model can be wrong in both directions, so nothing here
- * edits the post or fails a build; a person decides.
+ * edits the post or fails a build. claims-lookup.js checks the flagged claims
+ * against sources, and claims-fix.js decides which corrections may go in.
  *
  * Kept free of the Anthropic SDK (`generate` is injected) so the tests run
  * with a stand-in and never spend money.
@@ -19,11 +20,13 @@ const SEVERITY_LABEL = {
 };
 
 // USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
-// (read 2026-12-25). A model that isn't listed is reported in tokens only.
+// (read 2026-12-26). A model that isn't listed is reported in tokens only.
 export const PRICES = {
-  'claude-opus-5-5': { input: 4, output: 20 },
-  'claude-sonnet-5-5': { input: 2, output: 10 },
+  'claude-opus-5-5': { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
 };
+// USD per web search, same page. Page reads cost only their tokens.
+const SEARCH_PRICE = 0.01;
 
 // The error types come from the two audits in docs/content-accuracy-audit*.md.
 export const CLAIMS_SYSTEM = `You check technical blog posts for factual errors before they are published. The posts are written by a language model, and past audits found errors in nearly all of them. Your job is to list the claims a careful engineer should confirm, most serious first.
@@ -120,19 +123,34 @@ export function codeSpan(text, max = 160) {
   return `${fence}${pad}${body}${pad}${fence}`;
 }
 
+// What one response cost in USD. An unlisted model counts at the dearest listed
+// price, so a budget check errs towards stopping early.
+export function callCost({ model, usage = {} }) {
+  const price = PRICES[model] ?? PRICES['claude-opus-5-5'];
+  const tokens =
+    (usage.input_tokens ?? 0) * price.input +
+    (usage.output_tokens ?? 0) * price.output +
+    (usage.cache_creation_input_tokens ?? 0) * price.cacheWrite +
+    (usage.cache_read_input_tokens ?? 0) * price.cacheRead;
+  return tokens / 1e6 + (usage.server_tool_use?.web_search_requests ?? 0) * SEARCH_PRICE;
+}
+
+export const totalCost = (calls) => calls.reduce((sum, call) => sum + callCost(call), 0);
+
 // `calls` is [{ model, usage }] for every response the run was billed for.
 export function costNote(calls) {
   if (calls.length === 0) return '';
-  const input = calls.reduce((n, c) => n + (c.usage?.input_tokens ?? 0), 0);
-  const output = calls.reduce((n, c) => n + (c.usage?.output_tokens ?? 0), 0);
+  const count = (...keys) => calls.reduce((n, c) => n + keys.reduce((m, k) => m + (c.usage?.[k] ?? 0), 0), 0);
+  const input = count('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens');
+  const output = count('output_tokens');
+  const searches = calls.reduce((n, c) => n + (c.usage?.server_tool_use?.web_search_requests ?? 0), 0);
   const models = [...new Set(calls.map((c) => c.model))].map((m) => `\`${m}\``).join(', ');
-  const tokens = `${input.toLocaleString('en-US')} tokens in, ${output.toLocaleString('en-US')} out`;
-  if (!calls.every((c) => PRICES[c.model])) return `Checked with ${models} (${tokens}).`;
-  const usd = calls.reduce((sum, c) => {
-    const price = PRICES[c.model];
-    return sum + ((c.usage?.input_tokens ?? 0) * price.input + (c.usage?.output_tokens ?? 0) * price.output) / 1e6;
-  }, 0);
-  return `Checked with ${models} (${tokens}, about $${usd.toFixed(2)}).`;
+  const used = [
+    `${input.toLocaleString('en-US')} tokens in, ${output.toLocaleString('en-US')} out`,
+    searches > 0 ? `${searches} web ${searches === 1 ? 'search' : 'searches'}` : '',
+    calls.every((c) => PRICES[c.model]) ? `about $${totalCost(calls).toFixed(2)}` : '',
+  ];
+  return `Checked with ${models} (${used.filter(Boolean).join(', ')}).`;
 }
 
 const HEADING = '## Claims to check before you publish';
@@ -178,13 +196,13 @@ export async function checkClaims({ post, generate, today, calls = [] }) {
   try {
     const reply = await generate({ system: CLAIMS_SYSTEM, user: claimsPrompt(post, { today }) });
     const { claims, dropped } = parseClaims(reply, post);
-    return { ok: true, claims, report: renderReport({ claims, dropped, calls }) };
+    return { ok: true, claims, dropped, report: renderReport({ claims, dropped, calls }) };
   } catch (err) {
     console.warn(`Claims check failed: ${err.message}`);
     // API errors can mention the account, and pull requests here are public.
     const reason = err.name === 'AnthropicUnavailableError'
       ? 'Claude was unavailable or declined to answer. The run log has the details.'
       : err.message;
-    return { ok: false, claims: [], report: renderFailure(reason, calls) };
+    return { ok: false, claims: [], dropped: 0, failure: reason, report: renderFailure(reason, calls) };
   }
 }
