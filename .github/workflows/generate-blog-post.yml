@@ -119,7 +119,7 @@ jobs:
           restore-keys: |
             blog-embeddings-
 
-      # Provider order: Claude Opus 5.5 -> Claude Sonnet 5.5 -> the Gemini
+      # Provider order: Claude Opus 5.6 -> Claude Sonnet 5.5 -> the Gemini
       # chain (scripts/lib/provider-chain.js). GEMINI_API_KEY stays required:
       # it powers dedupe embeddings and the final fallback.
       - name: Generate blog post draft
@@ -209,7 +209,7 @@ jobs:
 
           ### To publish:
           1. Review and edit the post in \`${DRAFT_FILE}\`
-          2. Read the claims check, which arrives as a comment within about half an hour. It corrects what it can prove wrong, in a second commit, and lists what is left for you
+          2. Read the claims check, which arrives as a comment within about 45 minutes. It corrects what it can prove wrong, in a second commit, and lists what is left for you
           3. Add appropriate tags in the frontmatter
           4. Merge this PR
 
@@ -265,7 +265,7 @@ jobs:
     if: ${{ !cancelled() && needs.generate.outputs.branch != '' }}
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read  # check out the draft
     steps:
@@ -284,18 +284,17 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # Paid: about 15 cents for the list, and more for the look-ups. No new
-      # look-up starts once the draft has cost CLAIMS_BUDGET_USD; the last one
-      # and the second read can go past it. Set it to 0 to only list claims.
+      # Paid. At most two rounds: read the post, look up and fix what is wrong,
+      # read it again, fix again, stop. No new step starts once the draft has
+      # cost CLAIMS_BUDGET_USD, though the step under way can go past it. Set it
+      # to 0 to only list claims. The reads stay on the generator's model.
       - name: Check the draft's claims and look them up
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_POST_EFFORT: medium
-          CLAIMS_BUDGET_USD: '1.00'
-          # claude-sonnet-5-5 halves the price of the look-ups. The list and the
-          # second read stay on the generator's model either way.
-          CLAIMS_LOOKUP_MODEL: claude-opus-5-5
+          CLAIMS_BUDGET_USD: '2.00'
+          CLAIMS_FIX_MODEL: claude-sonnet-5-6
           DRAFT_FILE: ${{ needs.generate.outputs.draft_file }}
         run: node scripts/check-claims.js "$DRAFT_FILE" --fix "$RUNNER_TEMP/claims.json"
 

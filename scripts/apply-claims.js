@@ -29,9 +29,9 @@ const handover = JSON.parse(readFileSync(handoverPath, 'utf8'));
 if (commentPath) {
   const { DRAFT_SHA, COMMIT_SHA, COMMIT_URL, PUSH_PROBLEM } = process.env;
   const post = execFileSync('git', ['show', `${DRAFT_SHA}:${postPath}`], { encoding: 'utf8' });
-  const { claims } = applyCorrections({ post, handover });
+  const applied = applyCorrections({ post, handover });
   const commit = COMMIT_SHA ? { sha: COMMIT_SHA, url: COMMIT_URL } : undefined;
-  writeFileSync(commentPath, renderOutcome({ handover, claims, commit, problem: PUSH_PROBLEM || undefined }));
+  writeFileSync(commentPath, renderOutcome({ handover, ...applied, commit, problem: PUSH_PROBLEM || undefined }));
 } else {
   const { post, claims, changed } = applyCorrections({ post: readFileSync(postPath, 'utf8'), handover });
   if (changed) writeFileSync(postPath, post);

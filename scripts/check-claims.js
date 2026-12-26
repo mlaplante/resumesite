@@ -2,7 +2,7 @@
 
 /**
  * Lists the doubtful technical claims in one blog post and, with --fix, looks
- * them up and proposes corrections.
+ * them up, proposes corrections and reads the result once more.
  *
  * The daily draft workflow runs this with --fix on each new draft. It never
  * edits the post: --fix writes a hand-over file, and scripts/apply-claims.js
@@ -13,19 +13,18 @@
  *   node scripts/check-claims.js <post>.md --fix handover.json
  *
  * Without a report path the report is printed. Runs on ANTHROPIC_API_KEY and
- * costs money: one request for the list, and several more with --fix, which
- * starts no new look-up once the draft has cost CLAIMS_BUDGET_USD (default 1,
- * 0 for no look-ups).
- * ANTHROPIC_POST_EFFORT sets how hard the model works (see lib/anthropic.js),
- * and CLAIMS_LOOKUP_MODEL picks another model for the look-ups alone.
+ * costs money: one request for the list. --fix makes several, in at most two
+ * rounds (lib/claims-rounds.js), and starts no new step once the draft has cost
+ * CLAIMS_BUDGET_USD (default 2, 0 for no look-ups). The reads use the
+ * generator's model (lib/anthropic.js) and the fixes CLAIMS_FIX_MODEL.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { MODELS, createGenerate, createSend } from './lib/anthropic.js';
 import { checkClaims, renderFailure } from './lib/claims-check.js';
-import { hashPost } from './lib/claims-fix.js';
-import { DEFAULT_BUDGET_USD, correctClaims } from './lib/claims-lookup.js';
+import { DEFAULT_BUDGET_USD, DEFAULT_FIX_MODEL } from './lib/claims-lookup.js';
+import { checkAndCorrect } from './lib/claims-rounds.js';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { fix: { type: 'string' } } });
 const [postPath, reportPath] = positionals;
@@ -43,25 +42,22 @@ function readPost() {
 const calls = [];
 const today = new Date().toISOString().slice(0, 10);
 const generate = createGenerate({ onMessage: (model, { usage }) => calls.push({ model, usage }) });
-
 const { post, failure } = readPost();
-const check = failure
-  ? { claims: [], failure, report: renderFailure(failure) }
-  : await checkClaims({ post, generate, today, calls });
 
 if (values.fix) {
-  const save = (more) => writeFileSync(values.fix, JSON.stringify({ sha256: post ? hashPost(post) : '', dropped: check.dropped, failure: check.failure, calls, ...more }, null, 2));
-  // Saved before the look-up too, so the list survives if the job is cut off.
-  save({ claims: check.claims, note: "The look-up didn't finish." });
-  if (check.claims.length > 0) {
+  const save = (handover) => writeFileSync(values.fix, JSON.stringify(handover, null, 2));
+  if (failure) {
+    save({ failure });
+  } else {
     const limit = parseFloat(process.env.CLAIMS_BUDGET_USD);
     const budget = Number.isFinite(limit) ? limit : DEFAULT_BUDGET_USD;
-    const first = process.env.CLAIMS_LOOKUP_MODEL || MODELS[0];
-    const models = [first, ...MODELS.filter((m) => m !== first && m !== MODELS[0])];
-    save(await correctClaims({ post, claims: check.claims, send: createSend(), generate, models, today, calls, budget }));
+    // The fix model first, then the generator's fallback. Never its main model,
+    // which costs twice as much.
+    const lookupModels = [...new Set([process.env.CLAIMS_FIX_MODEL || DEFAULT_FIX_MODEL, ...MODELS.slice(1)])];
+    await checkAndCorrect({ post, send: createSend(), generate, lookupModels, today, calls, budget, save });
   }
-} else if (reportPath) {
-  writeFileSync(reportPath, check.report);
 } else {
-  console.log(check.report);
+  const report = failure ? renderFailure(failure) : (await checkClaims({ post, generate, today, calls })).report;
+  if (reportPath) writeFileSync(reportPath, report);
+  else console.log(report);
 }

@@ -32,7 +32,7 @@ const claim = (over = {}) => ({
   quote: 'modprobe.blacklist=ALL',
   problem: 'There is no ALL wildcard.',
   check: 'kernel-parameters.txt',
-  line: 9,
+  round: 1,
   outcome: 'corrected',
   explanation: 'It takes a list of names, so nothing was blocked.',
   sources: [{ url: 'https://docs.kernel.org/admin-guide/kernel-parameters.html', quote: 'comma-separated list of modules' }],
@@ -102,6 +102,27 @@ describe('applyCorrections', () => {
     expect(claims.map((c) => c.outcome)).toEqual(['open', 'corrected']);
   });
 
+  it('applies a second round to the text the first one left', () => {
+    const second = claim({ round: 2, edits: [{ find: 'only blocks the modules it names', replace: 'stops automatic loading of the modules it names' }] });
+    const { post, claims } = applyCorrections({ post: POST, handover: handover([second, claim()]) });
+    expect(post).toContain('That line stops automatic loading of the modules it names.');
+    expect(claims.map((c) => c.outcome)).toEqual(['corrected', 'corrected']);
+  });
+
+  it('refuses a second round that puts the old text back', () => {
+    const undo = claim({ round: 2, edits: [{ find: 'That line only blocks the modules it names.', replace: FIND }] });
+    const { post, claims } = applyCorrections({ post: POST, handover: handover([claim(), undo]) });
+    expect(post).not.toContain(FIND);
+    expect(claims[1].blocked).toMatch(/undo/);
+  });
+
+  it('gives each claim its line in the post as it now stands', () => {
+    const edits = [{ find: 'Boot with this to block modules.', replace: 'New line.\n\nBoot with this.' }];
+    const open = claim({ outcome: 'open', quote: 'Repeat it on each host.' });
+    const { claims } = applyCorrections({ post: POST, handover: handover([claim({ edits }), open, claim({ outcome: 'open', quote: 'gone' })]) });
+    expect(claims.map((c) => c.line)).toEqual([6, 14, 0]);
+  });
+
   it('refuses corrections that together rewrite the post', () => {
     const edits = [{ find: FIND, replace: 'word '.repeat(60) }];
     const { changed, claims } = applyCorrections({ post: POST, handover: handover([claim({ edits })]) });
@@ -111,13 +132,13 @@ describe('applyCorrections', () => {
 });
 
 describe('renderOutcome', () => {
-  const render = (claims, over = {}) => {
-    const given = handover(claims);
-    return renderOutcome({ handover: given, claims: applyCorrections({ post: POST, handover: given }).claims, commit, ...over });
+  const render = (claims, over = {}, extra = {}) => {
+    const given = { ...handover(claims), ...extra };
+    return renderOutcome({ handover: given, ...applyCorrections({ post: POST, handover: given }), commit, ...over });
   };
 
   it('shows what changed, why, and the source, with open claims first', () => {
-    const text = render([claim(), claim({ outcome: 'open', line: 12, explanation: '', edits: [] }), claim({ outcome: 'right', line: 14 })]);
+    const text = render([claim(), claim({ outcome: 'open', explanation: '', edits: [] }), claim({ outcome: 'right' })]);
     expect(text).toContain('## Claims check: 1 corrected, 1 right as written, 1 for you to settle');
     expect(text).toContain('[abcdef1](https://github.com/o/r/commit/abcdef1234567890)');
     expect(text).toContain('[docs.kernel.org/admin-guide/kernel-parameters.html](https://docs.kernel.org/admin-guide/kernel-parameters.html)');
@@ -131,6 +152,21 @@ describe('renderOutcome', () => {
     expect(text).toContain('Not changed: the draft was edited while it was being checked.');
     expect(text).toContain(`- ${FIND}\n  + That line only blocks the modules it names.`);
     expect(text).not.toContain('### Corrected');
+  });
+
+  it('says that second-round corrections were not checked again', () => {
+    const text = render([claim({ round: 2 })]);
+    expect(text).toContain('nothing has checked the post again since the last correction');
+    expect(text).toContain('### Corrected in the second round, not checked again');
+    expect(text).not.toContain('found nothing new');
+  });
+
+  it('says a second read found nothing only about the exact text it read', () => {
+    const fixed = applyCorrections({ post: POST, handover: handover([claim()]) }).post;
+    const clean = { clean: true, finalSha256: hashPost(fixed) };
+    expect(render([claim()], {}, clean)).toContain('found nothing new');
+    expect(render([claim()], { commit: undefined }, clean)).not.toContain('found nothing new');
+    expect(render([claim()], {}, { clean: true, finalSha256: 'other' })).not.toContain('found nothing new');
   });
 
   it('neutralizes text and addresses from the model', () => {

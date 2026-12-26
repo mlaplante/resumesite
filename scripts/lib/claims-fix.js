@@ -8,7 +8,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { SEVERITIES, codeSpan, costNote, plain, renderFailure, renderReport } from './claims-check.js';
+import { SEVERITIES, codeSpan, costNote, findLine, plain, renderFailure, renderReport } from './claims-check.js';
 
 export const MAX_EDIT_CHARS = 4000;
 const MAX_LENGTH_CHANGE = 0.25;
@@ -91,7 +91,7 @@ function readClaim(raw) {
   for (const key of ['quote', 'problem', 'check', 'explanation', 'blocked']) claim[key] = isText(raw?.[key]) ? raw[key] : '';
   claim.severity = SEVERITIES.includes(raw?.severity) ? raw.severity : 'unsure';
   claim.outcome = ['corrected', 'right'].includes(raw?.outcome) ? raw.outcome : 'open';
-  claim.line = Number.isInteger(raw?.line) ? raw.line : 0;
+  claim.round = raw?.round === 2 ? 2 : 1;
   claim.sources = list(raw?.sources).filter((s) => isText(s?.url) && isText(s?.quote));
   claim.edits = list(raw?.edits).filter((e) => isText(e?.find) && isText(e?.replace));
   return claim;
@@ -114,31 +114,49 @@ function readCalls(raw) {
     }));
 }
 
+// Whether an edit puts back text that an earlier round replaced.
+const undoes = (edit, earlier) =>
+  earlier.some((e) => e.find.trim().length > 20 && edit.replace.includes(e.find.trim()) && !edit.find.includes(e.find.trim()));
+
 /**
- * Applies a hand-over file to a draft. Every edit is checked again here,
- * whatever the job that wrote the file said about it.
+ * Applies a hand-over file to the first draft, one round after the other: a
+ * later round's edits were written against the text the earlier one left.
+ * Every edit is checked again here, whatever the job that wrote the file said.
  */
-export function applyCorrections({ post, handover }) {
+export function applyCorrections({ post: draft, handover }) {
   const claims = list(handover?.claims).map(readClaim);
   const reopen = (claim, reason) => Object.assign(claim, { outcome: 'open', blocked: reason });
-  const corrected = () => claims.filter((c) => c.outcome === 'corrected');
+  const correctedIn = (round) => claims.filter((c) => c.round === round && c.outcome === 'corrected');
+  const earlier = [];
+  let post = draft;
 
-  if (handover?.sha256 !== hashPost(post)) {
-    corrected().forEach((c) => reopen(c, 'the draft changed after it was checked'));
+  for (const round of [...new Set(claims.map((c) => c.round))].sort((a, b) => a - b)) {
+    const ranges = [];
+    for (const claim of correctedIn(round)) {
+      const placed = placeEdits(post, claim.edits, ranges);
+      if (handover.sha256 !== hashPost(draft)) reopen(claim, 'the draft changed after it was checked');
+      else if (claim.sources.length === 0) reopen(claim, 'no source was given');
+      else if (!placed.ok) reopen(claim, placed.reason);
+      else if (claim.edits.some((e) => undoes(e, earlier))) reopen(claim, 'it would undo a correction from the first round');
+      else ranges.push(...placed.ranges);
+    }
+    const next = applyRanges(post, ranges);
+    if (Math.abs(next.length - draft.length) > draft.length * MAX_LENGTH_CHANGE) {
+      correctedIn(round).forEach((c) => reopen(c, 'together the corrections changed too much of the post'));
+      continue;
+    }
+    earlier.push(...correctedIn(round).flatMap((c) => c.edits));
+    post = next;
   }
-  const ranges = [];
-  for (const claim of corrected()) {
-    const placed = placeEdits(post, claim.edits, ranges);
-    if (claim.sources.length === 0) reopen(claim, 'no source was given');
-    else if (!placed.ok) reopen(claim, placed.reason);
-    else ranges.push(...placed.ranges);
-  }
-  const next = applyRanges(post, ranges);
-  if (Math.abs(next.length - post.length) > post.length * MAX_LENGTH_CHANGE) {
-    corrected().forEach((c) => reopen(c, 'together the corrections changed too much of the post'));
-    return { post, claims, changed: false };
-  }
-  return { post: next, claims, changed: next !== post };
+  for (const claim of claims) claim.line = lineIn(post, claim);
+  return { post, claims, changed: post !== draft };
+}
+
+// Where a claim stands in the post as it now reads, or 0.
+function lineIn(post, { outcome, quote, edits }) {
+  if (outcome !== 'corrected') return findLine(post, quote);
+  const text = edits[0].replace.split('\n').find((l) => l.trim());
+  return text ? findLine(post, text) : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -186,7 +204,7 @@ function suggestion(claim) {
     .join('');
 }
 
-const where = (claim) => `**Line ${claim.line}:** ${codeSpan(claim.quote)}`;
+const where = (claim) => `${claim.line ? `**Line ${claim.line}:** ` : ''}${codeSpan(claim.quote)}`;
 
 function openItem(claim, withSuggestion) {
   const lines = [`- [ ] ${where(claim)}`, `  ${plain(claim.problem)}`];
@@ -200,17 +218,18 @@ function openItem(claim, withSuggestion) {
 const settledItem = (claim) => `- ${where(claim)}\n  ${plain(claim.explanation || claim.problem, 600)}${sourceLines(claim)}`;
 
 const FOOTER =
-  'A correction goes in only when the page it cites was opened, the quoted words are on that page, and a second read agrees. ' +
+  'A correction goes in only when the page it cites was opened, the quoted words are on that page, and a separate review of the fix agrees. ' +
   'It can still be wrong or miss other errors, so read the changed lines before you merge.';
 
 // GitHub refuses comments over 65,536 characters.
 const MAX_COMMENT = 60_000;
 
 /**
- * `commit` is { sha, url } once the corrections are pushed. Without it, claims
- * marked corrected are shown as suggestions, with `problem` as the reason.
+ * The pull request comment. `commit` is { sha, url } once the corrections are
+ * pushed. Without it, claims marked corrected are shown as suggestions, with
+ * `problem` as the reason. `post` is the draft with the corrections applied.
  */
-export function renderOutcome({ handover, claims, commit, problem = 'the corrections could not be pushed' }) {
+export function renderOutcome({ handover, claims, post, commit, problem = 'the corrections could not be pushed' }) {
   const calls = readCalls(handover?.calls);
   const dropped = Number.isInteger(handover?.dropped) ? handover.dropped : 0;
   if (isText(handover?.failure) && handover.failure) return renderFailure(handover.failure, calls);
@@ -219,6 +238,7 @@ export function renderOutcome({ handover, claims, commit, problem = 'the correct
   const shown = commit ? claims : claims.map((c) => (c.outcome === 'corrected' ? { ...c, outcome: 'open', blocked: problem } : c));
   const group = (outcome) => shown.filter((c) => c.outcome === outcome);
   const [open, corrected, right] = ['open', 'corrected', 'right'].map(group);
+  const [first, second] = [1, 2].map((round) => corrected.filter((c) => c.round === round));
 
   const summary = [
     corrected.length ? `${corrected.length} corrected` : '',
@@ -226,16 +246,24 @@ export function renderOutcome({ handover, claims, commit, problem = 'the correct
     open.length ? `${open.length} for you to settle` : '',
   ].filter(Boolean).join(', ');
 
+  const status = [
+    corrected.length
+      ? `The corrections are already in this pull request, in [${commit.sha.slice(0, 7)}](${commit.url}). Line numbers are for the post as it now stands.`
+      : 'Nothing in the post was changed.',
+  ];
+  // Said only when the second read saw exactly the text that is in the pull request.
+  const unchangedSince = handover?.clean === true && handover.finalSha256 === hashPost(post) && (commit || !claims.some((c) => c.outcome === 'corrected'));
+  if (unchangedSince) status.push('A second read of the whole post found nothing new.');
+  if (second.length) {
+    status.push(`Two rounds is the limit, so nothing has checked the post again since the ${second.length === 1 ? 'last correction' : `last ${second.length} corrections`}.`);
+  }
+
   const build = (withSuggestions) => {
-    const parts = [
-      `## Claims check: ${summary}`,
-      corrected.length
-        ? `The corrections are already in this pull request, in [${commit.sha.slice(0, 7)}](${commit.url}). Line numbers are from the first draft.`
-        : 'Nothing in the post was changed.',
-    ];
-    if (isText(handover?.note) && handover.note) parts.push(`**${plain(handover.note, 300)}**`);
+    const parts = [`## Claims check: ${summary}`, status.join(' ')];
+    for (const note of list(handover?.notes).filter(isText).slice(0, 4)) parts.push(`**${plain(note, 300)}**`);
     if (open.length) parts.push('### For you to settle', open.map((c) => openItem(c, withSuggestions)).join('\n'));
-    if (corrected.length) parts.push('### Corrected', corrected.map(settledItem).join('\n'));
+    if (second.length) parts.push('### Corrected in the second round, not checked again', second.map(settledItem).join('\n'));
+    if (first.length) parts.push('### Corrected', first.map(settledItem).join('\n'));
     if (right.length) parts.push('### Right as written', right.map(settledItem).join('\n'));
     if (dropped > 0) {
       parts.push(`${plural(dropped, 'more claim was', 'more claims were')} left out, because the list was full or the quote isn't in the post.`);

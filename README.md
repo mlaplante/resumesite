@@ -96,7 +96,7 @@ resumesite/
 │   ├── push-corrections.sh         # Pushes them to the draft's PR, if it is still unpublished
 │   ├── dispatch-draft-checks.sh    # Starts CI on a branch pushed by a workflow
 │   ├── lib/news.js                 # Security-news RSS/Atom feeds for topic grounding
-│   ├── lib/anthropic.js            # Claude client (Opus 5.5 -> Sonnet 5.5)
+│   ├── lib/anthropic.js            # Claude client (Opus 5.6 -> Sonnet 5.5)
 │   ├── lib/provider-chain.js       # Ordered provider fallback
 │   ├── generate-post-chain.js      # Daily workflow: Claude, then Gemini
 │   ├── generate-post.js            # Anthropic Claude (manual)
@@ -285,19 +285,23 @@ or slugs — the pipeline once published the same post twice ten days apart.
 
 After the daily workflow opens a draft PR, two more jobs check it:
 
-1. **`check-claims`** lists the claims that look doubtful (commands, flags, APIs,
-   queries, versions and vendor facts, using the error types the audits in
-   `docs/content-accuracy-audit*.md` found). It then looks each one up on the web
-   and proposes a correction.
-2. **`correct-draft`** applies the corrections as a second commit on the draft's
+1. **`check-claims`** works in at most two rounds. It reads the whole post and
+   lists the claims that look doubtful (commands, flags, APIs, queries, versions
+   and vendor facts, using the error types the audits in
+   `docs/content-accuracy-audit*.md` found), looks each one up on the web, and
+   corrects what a source shows is wrong. Then it reads the corrected post again
+   and does the same with what that finds. It stops early when a read finds
+   nothing new.
+2. **`correct-draft`** pushes the corrections as a second commit on the draft's
    PR, starts the PR's checks again, and comments with what changed, why, and
-   what is left to settle by hand.
+   what is left to settle by hand. Nothing reads the post again after the second
+   round's corrections, and the comment says which those are.
 
 A correction goes in only when:
 
 - it cites a page that was opened during the run, and the words it quotes are
   really on that page (compared in code, not by the model);
-- a second read, which sees the page text around the quote, agrees that it
+- a separate review, which sees the page text around the quote, agrees that it
   supports every detail of the new wording;
 - the edit is small and stays in the body: no title or frontmatter changes, new
   links, HTML or code fences (`scripts/lib/claims-fix.js`).
@@ -316,11 +320,12 @@ node scripts/check-claims.js blog-src/src/content/posts/<post>.md               
 node scripts/check-claims.js blog-src/src/content/posts/<post>.md --fix out.json  # several, writes proposals, edits nothing
 ```
 
-It uses the generator's models (`scripts/lib/anthropic.js`) at medium effort, and
-each comment ends with what that draft's check cost. In `generate-blog-post.yml`,
-`CLAIMS_BUDGET_USD` is the cost at which no new look-up starts (0 only lists the
-claims), and `CLAIMS_LOOKUP_MODEL` can put the look-ups on a cheaper model. To
-turn it all off, remove both jobs.
+Reading the post and reviewing the fixes use the generator's model (Opus 5.6,
+`scripts/lib/anthropic.js`) at medium effort. Looking claims up and writing the
+fixes uses `CLAIMS_FIX_MODEL` (Sonnet 5.6), falling back to Sonnet 5.5. No new
+step starts once a draft's check has cost `CLAIMS_BUDGET_USD` (0 only lists the
+claims). Both are set in `generate-blog-post.yml`, and each comment ends with
+what that draft's check cost. To turn it all off, remove both jobs.
 
 ### Backfilling `updated:` on heavily-edited posts
 

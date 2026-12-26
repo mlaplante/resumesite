@@ -1,24 +1,26 @@
 /**
- * Looks up a draft's flagged claims on the web and proposes corrections.
+ * Looks up a draft's flagged claims on the web and proposes corrections: one
+ * round of claims-rounds.js.
  *
  * A model that corrects from memory can swap one invented fact for another and
  * make it look verified. So a correction counts only when three things hold:
  *   1. the page it cites was opened during this run,
  *   2. the words it quotes from that page are really there (checked in code),
- *   3. a second read, which sees the page text around the quote, agrees that it
- *      supports every detail of the new wording.
+ *   3. a separate review, which sees the page text around the quote, agrees that
+ *      it supports every detail of the new wording.
  * Anything else stays listed for a person, with the post unchanged.
  *
  * `send(params)` makes one Messages API request and resolves to the message.
  * It is injected so the tests run with stand-ins and never spend money.
  */
 
-import { totalCost } from './claims-check.js';
+import { CHECK_MAX_TOKENS, totalCost } from './claims-check.js';
 import { placeEdits } from './claims-fix.js';
 
 // No new look-up request starts once a draft has cost this much, the first
-// check included. The last request and the second read can go past it.
-export const DEFAULT_BUDGET_USD = 1;
+// check included. The last request and the review can go past it.
+export const DEFAULT_BUDGET_USD = 2;
+export const DEFAULT_FIX_MODEL = 'claude-sonnet-5-6';
 export const MAX_REQUESTS = 30;
 export const LOOKUP_MAX_TOKENS = 16000;
 const MAX_ATTEMPTS = 3;
@@ -100,7 +102,7 @@ export const LOOKUP_SYSTEM = `You settle doubtful claims in a technical blog pos
 Sources:
 - Use primary sources: the standard or RFC, the vendor's documentation or advisory, the CVE record, the project's own documentation, source code or changelog, a man page. The researcher who published a technique counts for that technique. News, tutorials, forums and AI-written pages do not count.
 - Open the page with web_fetch and read the part that matters. A search result alone is not a source. Prefer HTML or text over PDF, because a quote from a PDF can't be checked.
-- One page often settles several claims. Plan for about one search and one or two pages per claim, and stop looking once you have the answer.
+- One page often settles several claims. Plan for about one search and one or two pages per claim. Run only a few searches at a time, print only the lines you need from a long page, and stop looking once you have the answer.
 - The quote must be the words that settle the question, not a nearby sentence on the same topic.
 
 Results:
@@ -143,7 +145,7 @@ function squeeze(text) {
 
 // Shorter quotes match by accident. Counted in letters and digits.
 const MIN_QUOTE = 30;
-// Page text on each side of the quote that the second read gets to see.
+// Page text on each side of the quote that the review gets to see.
 const AROUND = 1200;
 
 /** The page text around `quote`, or '' when the page doesn't contain it. */
@@ -261,6 +263,7 @@ export async function lookUpClaims({ post, claims, send, models, today, calls, b
     const pages = new Map();
     let container;
     let failure = '';
+    let reminded = false;
 
     while (!failure) {
       if (totalCost(calls) >= budget) stopped = `The look-up stopped at its $${budget.toFixed(2)} limit.`;
@@ -293,7 +296,13 @@ export async function lookUpClaims({ post, claims, send, models, today, calls, b
           }),
         });
       } else if (message.stop_reason === 'end_turn') {
-        return { results, stopped: '' };
+        // Ask once for what was skipped. Added at the end, because changing an
+        // earlier message would invalidate the conversation.
+        const missing = left.filter((c) => !results.has(c.id)).map((c) => c.id);
+        if (missing.length === 0 || reminded || message.content.length === 0) return { results, stopped: '' };
+        reminded = true;
+        messages.push({ role: 'assistant', content: message.content });
+        messages.push({ role: 'user', content: `These claims have no result yet: ${missing.join(', ')}. Settle each one, or record it as "open".` });
       } else {
         const category = message.stop_details?.category;
         failure = `[${model}] stop_reason=${message.stop_reason}${category ? ` (${category})` : ''}`;
@@ -308,7 +317,7 @@ export async function lookUpClaims({ post, claims, send, models, today, calls, b
 }
 
 // ---------------------------------------------------------------------------
-// The second read
+// The review
 
 export const REVIEW_SYSTEM = `You are the last check before corrections go into a technical blog post. Someone else proposed each correction and quoted a source for it. You get the post, and for each correction the claim it answers, the edits, and the text of the source around the quote. Turn a correction down unless the source text in front of you supports it.
 
@@ -348,7 +357,7 @@ export function parseVerdicts(reply) {
 }
 
 /**
- * Looks up `claims`, has the corrections read a second time, and returns the
+ * Looks up `claims`, has the corrections reviewed, and returns the
  * claims with their outcome. Never throws, and never touches the post.
  */
 export async function correctClaims({ post, claims, send, generate, models, today, calls, budget, now }) {
@@ -359,13 +368,13 @@ export async function correctClaims({ post, claims, send, generate, models, toda
     .map((claim) => ({ claim, result: results.get(claim.id) }))
     .filter(({ result }) => result?.outcome === 'corrected');
   let verdicts = new Map();
-  let unread = 'the second read did not cover it';
+  let unread = 'the review of the fix did not cover it';
   if (proposals.length > 0) {
     try {
-      verdicts = parseVerdicts(await generate({ system: REVIEW_SYSTEM, user: reviewPrompt({ post, proposals }) }));
+      verdicts = parseVerdicts(await generate({ system: REVIEW_SYSTEM, user: reviewPrompt({ post, proposals }), maxTokens: CHECK_MAX_TOKENS }));
     } catch (err) {
-      console.warn(`Second read failed: ${err.message}`);
-      unread = 'the second read did not finish';
+      console.warn(`Review failed: ${err.message}`);
+      unread = 'the review of the fix did not finish';
     }
   }
 
@@ -377,7 +386,7 @@ export async function correctClaims({ post, claims, send, generate, models, toda
     if (result.outcome !== 'corrected') return outcome;
     const verdict = verdicts.get(id);
     if (verdict?.supported) return outcome;
-    return { ...outcome, outcome: 'open', blocked: verdict ? `the second read turned it down. ${verdict.why}`.trim() : unread };
+    return { ...outcome, outcome: 'open', blocked: verdict ? `the review of the fix turned it down. ${verdict.why}`.trim() : unread };
   });
   return { claims: settled, note: stopped };
 }

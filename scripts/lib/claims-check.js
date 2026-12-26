@@ -22,6 +22,8 @@ const SEVERITY_LABEL = {
 // USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
 // (read 2026-12-26). A model that isn't listed is reported in tokens only.
 export const PRICES = {
+  'claude-opus-5-6': { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  'claude-sonnet-5-6': { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
   'claude-opus-5-5': { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
   'claude-sonnet-5-5': { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
 };
@@ -56,11 +58,28 @@ Reply with only a JSON object, with no code fence and no other text:
 - check: the document that would settle it, named in a few words, with no URL.
 - At most ${MAX_CLAIMS} claims. If nothing looks doubtful, return {"claims": []}.`;
 
-export function claimsPrompt(post, { today }) {
-  return `Today is ${today}. Check this post.\n\n<post>\n${post}\n</post>`;
+// Claims an earlier round dealt with. Without them, a second read would list
+// the same open claims again.
+function settledNote(settled) {
+  if (settled.length === 0) return '';
+  const items = settled.map(({ quote, outcome, explanation, edits = [] }) =>
+    outcome === 'corrected' ? { outcome, explanation, new_text: edits.map((e) => e.replace) } : { outcome, quote });
+  return `\n\nAn earlier round already dealt with the claims below. Read the whole post again, new text included.
+- "corrected": the text was changed from a source. List it again only if the new text is itself wrong or leaves the post contradicting itself.
+- "right" and "open": do not list these again, in any wording.
+Do not lower your bar to have something to report. An empty list is a good result.
+
+<settled>\n${JSON.stringify(items, null, 1)}\n</settled>`;
 }
 
-const squash = (text) => text.replace(/\s+/g, ' ').trim();
+export function claimsPrompt(post, { today, settled = [] }) {
+  return `Today is ${today}. Check this post.\n\n<post>\n${post}\n</post>${settledNote(settled)}`;
+}
+
+// The list and its thinking. Caps what one check can cost.
+export const CHECK_MAX_TOKENS = 16000;
+
+export const squash = (text) => text.replace(/\s+/g, ' ').trim();
 
 // Finds the 1-based line that holds `quote`, or 0 when the post doesn't
 // contain it. Whitespace is ignored so a re-indented quote still matches.
@@ -126,7 +145,7 @@ export function codeSpan(text, max = 160) {
 // What one response cost in USD. An unlisted model counts at the dearest listed
 // price, so a budget check errs towards stopping early.
 export function callCost({ model, usage = {} }) {
-  const price = PRICES[model] ?? PRICES['claude-opus-5-5'];
+  const price = PRICES[model] ?? PRICES['claude-opus-5-6'];
   const tokens =
     (usage.input_tokens ?? 0) * price.input +
     (usage.output_tokens ?? 0) * price.output +
@@ -192,9 +211,9 @@ export function renderFailure(reason, calls = []) {
 }
 
 /** Runs the check and always returns a report, never throws. */
-export async function checkClaims({ post, generate, today, calls = [] }) {
+export async function checkClaims({ post, generate, today, calls = [], settled = [] }) {
   try {
-    const reply = await generate({ system: CLAIMS_SYSTEM, user: claimsPrompt(post, { today }) });
+    const reply = await generate({ system: CLAIMS_SYSTEM, user: claimsPrompt(post, { today, settled }), maxTokens: CHECK_MAX_TOKENS });
     const { claims, dropped } = parseClaims(reply, post);
     return { ok: true, claims, dropped, report: renderReport({ claims, dropped, calls }) };
   } catch (err) {

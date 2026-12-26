@@ -9,7 +9,7 @@ const PAGE = 'Kernel parameters\n\n**module_blacklist=**  Do not load a comma-se
 const QUOTE = 'Do not load a comma-separated list of modules.';
 const CLAIMS = [{ severity: 'harmful', quote: 'modprobe.blacklist=ALL', problem: 'No wildcard.', check: '', line: 5 }];
 const NUMBERED = CLAIMS.map((c, i) => ({ ...c, id: i + 1 }));
-const models = ['claude-opus-5-5', 'claude-sonnet-5-5'];
+const models = ['claude-sonnet-5-6', 'claude-sonnet-5-5'];
 const today = '2026-12-27';
 const usage = { input_tokens: 10_000, output_tokens: 1_000 };
 
@@ -80,7 +80,7 @@ describe('lookUpClaims', () => {
     ['a claim number that does not exist', result({ id: 9 }), fetched(), /no claim/],
     ['a "right" with no source', result({ outcome: 'right', sources: [] }), fetched(), /source is needed/],
   ])('sends back a result with %s', async (_label, input, before, reason) => {
-    const { send, sent } = fakeSend(settle(input, before), done);
+    const { send, sent } = fakeSend(settle(input, before), done, done);
     const { results } = await lookUp(send);
     expect(results.size).toBe(0);
     expect(sent[1].messages.at(-1).content[0]).toMatchObject({ is_error: true, content: expect.stringMatching(reason) });
@@ -105,10 +105,17 @@ describe('lookUpClaims', () => {
     const calls = [];
     const claims = [...NUMBERED, { ...NUMBERED[0], id: 2 }];
     const { send } = fakeSend(settle(result()), done);
-    const { results, stopped } = await lookUp(send, { calls, claims, budget: 0.05 });
+    const { results, stopped } = await lookUp(send, { calls, claims, budget: 0.02 });
     expect(send).toHaveBeenCalledTimes(1);
     expect(results.has(1)).toBe(true);
     expect(stopped).toMatch(/limit/);
+  });
+
+  it('asks once for claims it skipped', async () => {
+    const { send, sent } = fakeSend(done, settle(result()), done);
+    const { results } = await lookUp(send);
+    expect(sent[1].messages.at(-1)).toMatchObject({ role: 'user', content: expect.stringMatching(/no result yet: 1\./) });
+    expect(results.get(1).outcome).toBe('corrected');
   });
 
   it('stops at its deadline', async () => {
@@ -121,9 +128,9 @@ describe('lookUpClaims', () => {
 
   it('gives only the unsettled claims to the fallback model', async () => {
     const claims = [...NUMBERED, { ...NUMBERED[0], id: 2, quote: 'Port 22 is SSH.' }];
-    const { send, sent } = fakeSend(settle(result()), { stop_reason: 'refusal', usage, content: [] }, done);
+    const { send, sent } = fakeSend(settle(result()), { stop_reason: 'refusal', usage, content: [] }, done, done);
     await lookUp(send, { claims });
-    expect(sent.map((p) => p.model)).toEqual([models[0], models[0], models[1]]);
+    expect(sent.map((p) => p.model)).toEqual([models[0], models[0], models[1], models[1]]);
     expect(sent[2].messages[0].content).toContain('"id": 2');
     expect(sent[2].messages[0].content).not.toContain('"id": 1');
   });
@@ -142,7 +149,7 @@ describe('correctClaims', () => {
     return correctClaims({ post: POST, claims: CLAIMS, send, generate, models, today, calls: [] });
   };
 
-  it('keeps a correction the second read supports, and shows it the page text', async () => {
+  it('keeps a correction the review supports, and shows it the page text', async () => {
     const generate = vi.fn(async () => '{"verdicts": [{"id": 1, "supported": true, "why": ""}]}');
     const { claims } = await run(generate);
     expect(claims[0].outcome).toBe('corrected');
@@ -156,15 +163,15 @@ describe('correctClaims', () => {
     ['skips it', async () => '{"verdicts": []}', /did not cover/],
     ['fails', async () => { throw new Error('down'); }, /did not finish/],
     ['answers in prose', async () => 'All good!', /did not finish/],
-  ])('opens a correction again when the second read %s', async (_label, generate, reason) => {
+  ])('opens a correction again when the review %s', async (_label, generate, reason) => {
     const { claims } = await run(generate);
     expect(claims[0]).toMatchObject({ outcome: 'open', blocked: expect.stringMatching(reason) });
     expect(claims[0].edits).toHaveLength(1);
   });
 
-  it('skips the second read when nothing was corrected', async () => {
+  it('skips the review when nothing was corrected', async () => {
     const generate = vi.fn();
-    const { send } = fakeSend(done);
+    const { send } = fakeSend(done, done);
     const { claims } = await correctClaims({ post: POST, claims: CLAIMS, send, generate, models, today, calls: [] });
     expect(generate).not.toHaveBeenCalled();
     expect(claims[0]).toMatchObject({ outcome: 'open', blocked: expect.stringMatching(/did not reach/) });
@@ -177,5 +184,5 @@ it('parseVerdicts refuses a reply without verdicts', () => {
 
 it('callCost counts cached tokens and searches', () => {
   const full = { input_tokens: 1e6, output_tokens: 0, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6, server_tool_use: { web_search_requests: 5 } };
-  expect(callCost({ model: 'claude-opus-5-5', usage: full })).toBeCloseTo(9.25);
+  expect(callCost({ model: 'claude-opus-5-6', usage: full })).toBeCloseTo(9.25);
 });

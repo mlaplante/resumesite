@@ -8,7 +8,7 @@
  *   node scripts/generate-post-chain.js topic "..."   # on a specific topic
  *   node scripts/generate-post-chain.js auto          # AI picks a topic
  *
- * Text generation tries Claude Opus 5.5, then Claude Sonnet 5.5 (see
+ * Text generation tries Claude Opus 5.6, then Claude Sonnet 5.5 (see
  * scripts/lib/anthropic.js), then the existing Gemini chain (see
  * scripts/lib/gemini.js). Embeddings for semantic dedupe always come from
  * Gemini — Anthropic has no embeddings endpoint — so the dedupe signal is the
