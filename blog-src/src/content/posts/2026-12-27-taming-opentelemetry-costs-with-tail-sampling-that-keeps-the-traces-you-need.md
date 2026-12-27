@@ -67,7 +67,7 @@ export OTEL_TRACES_SAMPLER=parentbased_always_on
 
 There's a trap in `parentbased`. It honors the sampled flag in the incoming `traceparent` header, so if your public edge accepts that header from the internet, an outside caller can send `sampled=0` and make their requests invisible to tracing. They can also reuse one trace ID across thousands of requests and build a monster trace in your sampler's memory.
 
-Treat `traceparent` as untrusted input. If your NGINX edge isn't participating in tracing itself, strip the headers:
+Treat `traceparent` as untrusted input. If your NGINX edge isn't participating in tracing itself, strip the headers. One catch: NGINX inherits `proxy_set_header` directives from the `server` or `http` level only if the `location` defines none of its own, so repeat any inherited ones you still need (such as `Host` or `X-Forwarded-For`) alongside these:
 
 ```nginx
 location / {
@@ -279,7 +279,7 @@ service:
 
 With these policies, a trace is kept if any one of them says to keep it. The details still matter.
 
-**A 403 isn't an error.** Under OpenTelemetry's HTTP conventions, 4xx responses on server spans don't set an error status. If you care about access denials, you need an explicit policy. I cap this one because a credential-stuffing run shouldn't get to set your tracing bill. The cap applies per replica, and it's a deliberate exception to "never drop." Your audit logs, not your traces, should be the system of record for security events.
+**A 403 isn't an error.** Under OpenTelemetry's HTTP conventions, 4xx responses on server spans don't set an error status. If you care about access denials, you need an explicit policy. I cap this one because a credential-stuffing run shouldn't get to set your tracing bill. The cap limits only this policy, though: client spans *should* set an error status on 4xx, so if an internal call returns 401 or 403, the `errors` policy can keep the trace regardless of the cap. The cap applies per replica, and it's a deliberate exception to "never drop." Your audit logs, not your traces, should be the system of record for security events.
 
 **`and` policies work at the trace level.** Combining "route is `/checkout`" and "status is 500" can match when two different spans satisfy those conditions. When both must be true of the same span, use a single OTTL condition, as `slow-checkout` does.
 
