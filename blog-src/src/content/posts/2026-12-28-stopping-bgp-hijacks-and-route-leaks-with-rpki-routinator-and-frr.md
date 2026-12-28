@@ -527,11 +527,11 @@ route-map PEER-IN permit 20
 !
 router bgp 64500
  address-family ipv4 unicast
-  neighbor 10.0.5.2 maximum-prefix 50 80 restart 15
+  neighbor 10.0.5.2 maximum-prefix 50 80 restart 15 force
  exit-address-family
 ```
 
-In production, generate those lists from IRR data using a tool like `bgpq4`. The `maximum-prefix` line warns at 80% and tears the session down above 50 prefixes, which limits the damage from a full-table leak.
+In production, generate those lists from IRR data using a tool like `bgpq4`. The `maximum-prefix` line warns at 80% and tears the session down above 50 prefixes, which limits the damage from a full-table leak. The `force` keyword matters: without it, only accepted prefixes are counted, not the ones our filter rejects. It requires `soft-reconfiguration inbound`, which we already enabled.
 
 ## The Max Length Trap
 
@@ -645,7 +645,7 @@ Confirm the metric names against your installed version. Also alert on router-si
 
 Start with one peer or one edge router, then expand to the remaining peers and transit. Apply the policy to **every** eBGP session, since one unfiltered session is enough to let an Invalid route in. Your rollback is simple: remove the `deny 10` route-map entry.
 
-Finally, test failure before it tests you. Stop Routinator in the lab and watch what happens as VRPs expire: routes should drift to NotFound and stay reachable.
+Finally, test failure before it tests you. Stop Routinator in the lab and watch what happens as VRPs expire: routes should drift to NotFound and stay reachable. This isn't immediate: the lab doesn't set `rpki expire_interval`, and the default is 7200 seconds (two hours).
 
 ```bash
 docker stop clab-rov-routinator
