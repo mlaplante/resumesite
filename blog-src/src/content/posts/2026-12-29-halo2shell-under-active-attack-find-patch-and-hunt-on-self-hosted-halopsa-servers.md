@@ -178,7 +178,7 @@ Keep public access restricted until you've finished the initial compromise revie
 
 ## Step 5: Hunt for Compromise
 
-Because Halo described this as a zero-day, don't start your search at the disclosure date. I'd begin with 30 days and extend it if you find something suspicious or the advisory supports an earlier window.
+Because Halo described this as a zero-day, don't start your search at the disclosure date. I'd begin with 30 days and extend it if you find something suspicious or the advisory supports an earlier window. Defender advanced hunting holds up to 30 days of native data by default (up to 90 for supported data with an eligible ISOC license), so going further back may depend on Sentinel or another store that already retained it.
 
 The Defender queries below use `Timestamp`. If you run them against the same tables in Sentinel, use `TimeGenerated`. Replace the example server names throughout.
 
@@ -264,7 +264,10 @@ DeviceNetworkEvents
 | where Timestamp > ago(30d)
 | where DeviceName has_any (HaloServers)
 | where InitiatingProcessFileName in~ ("w3wp.exe", "dotnet.exe")
-| where ActionType == "ConnectionSuccess" and RemoteIPType == "Public"
+| where ActionType == "ConnectionSuccess" and RemoteIPType in ("Public", "FourToSixMapping")
+| extend RemoteIP = iff(RemoteIPType == "FourToSixMapping", replace_string(RemoteIP, "::ffff:", ""), RemoteIP)
+| where RemoteIPType == "Public"
+    or not(ipv4_is_private(RemoteIP) or ipv4_is_in_range(RemoteIP, "127.0.0.0/8"))
 | summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp),
     Connections = count()
     by DeviceName, RemoteIP, RemoteUrl, RemotePort
