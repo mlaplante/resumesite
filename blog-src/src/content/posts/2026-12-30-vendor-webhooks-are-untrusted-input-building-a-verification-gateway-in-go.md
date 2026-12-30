@@ -335,6 +335,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 )
@@ -357,7 +358,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	log := g.Log.With("vendor", vendor, "remote_addr", r.RemoteAddr)
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr) // drop the port so alerts group by address
+	log := g.Log.With("vendor", vendor, "remote_addr", ip)
 
 	// Read the raw bytes. Never verify re-serialized JSON.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, src.MaxBody))
@@ -491,7 +493,7 @@ func ProcessOne(ctx context.Context, db *sql.DB, handle HandlerFunc) (bool, erro
 
 This gives you exactly-once effects **for writes made through that transaction**. It can't cover an email or a call to another API. If the process crashes after the call but before the commit, the call will happen again. For those cases, pass a stable key such as `vendor + ":" + event_id` as the downstream service's idempotency key.
 
-Alert on rows that reach the attempt limit. They are your dead-letter queue.
+Alert on rows that reach the attempt limit. They are your dead-letter queue. With the limit at 10, the waits between attempts run from 1 to 256 seconds, about 8.5 minutes in total, so the 3600-second cap is never reached and a longer downstream outage can dead-letter events. Raise the limit if you need to ride out longer outages.
 
 ## Test the Failures, Not Just the Happy Path
 
@@ -595,7 +597,7 @@ index=app sourcetype="webhook:gateway" earliest=-30m
 Two logging notes:
 
 - I used `vendor` rather than `source` as the field name because `source` is a default field in Splunk.
-- `r.RemoteAddr` includes the port and will show your load balancer if you sit behind one. Normalize it to an IP, and trust `X-Forwarded-For` only when your own proxy sets it.
+- The handler strips the port from `r.RemoteAddr`, but the address will still be your load balancer's if you sit behind one. Trust `X-Forwarded-For` only when your own proxy sets it.
 
 ## Rotating Secrets Without Dropping Events
 
