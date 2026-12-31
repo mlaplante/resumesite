@@ -120,7 +120,9 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 ```
 
-Replace the address with the host's management IP. `ListenAddress` is additive, so entries in other files still apply. Also confirm that disabling keyboard-interactive authentication won't break your MFA flow.
+Replace the address with the host's management IP. `ListenAddress` is additive, so entries in other files still apply. `PasswordAuthentication no` also turns off password logins, so confirm that key-based login works before you restart. Also confirm that disabling keyboard-interactive authentication won't break your MFA flow.
+
+This file is read only if `/etc/ssh/sshd_config` has an `Include` line that covers it, so check for that line and confirm the settings in the `sshd -T` output.
 
 Validate the configuration before restarting:
 
@@ -137,9 +139,10 @@ If systemd owns the socket, `sshd_config` may not control the listener. In that 
 [Socket]
 ListenStream=
 ListenStream=10.20.0.15:22
+FreeBind=yes
 ```
 
-The empty `ListenStream=` clears inherited values. Without it, you add a listener and leave the old one in place. After restarting, run `ss -6 -ltn` to confirm the IPv6 listener is gone.
+The empty `ListenStream=` clears inherited values. Without it, you add a listener and leave the old one in place. `FreeBind=yes` lets the socket bind to the management address even if it isn't configured on an interface yet, such as early in boot. After restarting, run `ss -6 -ltn` to confirm the IPv6 listener is gone.
 
 ## Step 3: Patch the Right Flaw
 
