@@ -56,11 +56,8 @@ complying or silently refusing.
 ### Rule 1 — PR-only to master; nothing is pushed directly.
 - **Rationale:** a single human maintainer plus multiple unattended automations (daily blog drafts,
   Dependabot) means the PR is the only checkpoint where a bad change gets a second look — human or CI.
-- **Evidence:** PR-numbered commit history (see §2); `dependabot-auto-merge.yml`'s own comment: "GitHub only
-  completes the merge once every required check on the PR passes... relies on branch protection requiring
-  the CI workflow"; README's Deployment section explicitly tells the owner to "enable **Allow auto-merge**...
-  and add branch protection on `master` requiring the CI checks, or the merge will happen without waiting
-  for them."
+- **Evidence:** PR-numbered commit history (see §2); the `auto-merge` job in `ci.yml` merges Dependabot's
+  minor/patch PRs only after every job in its `needs` list has passed.
 - **UNVERIFIED:** whether branch protection is *currently* switched on for `master` is a GitHub repository
   **Settings** toggle, not a file in this checkout — it cannot be confirmed by reading the repo. If you need
   certainty before relying on "CI blocks the merge," check GitHub → Settings → Branches, or ask the owner.
@@ -124,12 +121,12 @@ complying or silently refusing.
   live, so they're deliberately excluded from automation.
 - **Evidence:** `.github/dependabot.yml` groups every ecosystem (root npm, `blog-src` npm, GitHub Actions)
   into a `minor-and-patch` group and a separate `majors` group, with a 7-day `cooldown` before a release is
-  even considered (lets a bad release get yanked/patched first). `dependabot-auto-merge.yml` only fires
-  `gh pr merge --auto --squash` when `steps.metadata.outputs.update-type` is
+  even considered (lets a bad release get yanked/patched first). The `auto-merge` job in `ci.yml` only fires
+  `gh pr merge --auto --squash` after the other CI jobs pass, and when `steps.metadata.outputs.update-type` is
   `version-update:semver-minor` or `version-update:semver-patch` — anything else (i.e. any major, including
   one hiding inside a grouped PR: *"for grouped PRs, `update-type` reports the highest bump in the group, so
   a group containing any major update is skipped"*) is left untouched for a human to merge manually. The
-  workflow also checks `github.event.pull_request.user.login == 'dependabot[bot]'` (not `github.actor`) so a
+  job also checks `github.event.pull_request.user.login == 'dependabot[bot]'` (not `github.actor`) so a
   human re-running the workflow on a Dependabot PR can't be mistaken for Dependabot itself.
 - **Action:** never manually force-merge a Dependabot PR flagged as major without actually reading the
   changelog/breaking-changes for that bump.
@@ -185,8 +182,8 @@ merge."
 
 | Bump type | Path | Human touches it? |
 |---|---|---|
-| Minor/patch (grouped by ecosystem: root npm, `blog-src` npm, GitHub Actions) | `dependabot.yml` groups it into one PR per ecosystem per week (Monday), 7-day cooldown, `dependabot-auto-merge.yml` squash-merges once `ci.yml` is green | No, unless it fails CI |
-| Major (any package, including inside a grouped PR where any member is major) | Opened as its own PR, `dependabot-auto-merge.yml` explicitly skips it (`update-type` check) | **Yes, always** |
+| Minor/patch (grouped by ecosystem: root npm, `blog-src` npm, GitHub Actions) | `dependabot.yml` groups it into one PR per ecosystem per week (Monday), 7-day cooldown, the `auto-merge` job in `ci.yml` squash-merges once the other jobs there are green | No, unless it fails CI |
+| Major (any package, including inside a grouped PR where any member is major) | Opened as its own PR, the `auto-merge` job explicitly skips it (`update-type` check) | **Yes, always** |
 | GitHub Actions SHA bumps | Same Dependabot flow, PR updates the SHA and the `# vX.Y.Z` comment together | Follows the same minor/patch-vs-major split above |
 
 ## 6. AI-draft publication path (summary — see rule 2 for the full detail and the correction)
@@ -239,7 +236,7 @@ old:
 | Lighthouse thresholds / audited URLs | `cat lighthouserc.json` |
 | CI job structure | `cat .github/workflows/ci.yml` |
 | Dependabot grouping/cooldown | `cat .github/dependabot.yml` |
-| Auto-merge condition (minor/patch only) | `cat .github/workflows/dependabot-auto-merge.yml` |
+| Auto-merge condition (minor/patch only) | the `auto-merge` job in `.github/workflows/ci.yml` |
 | Daily draft pipeline writes to `posts/` not `drafts/` | `grep -n "POSTS_DIR\|writeFileSync" scripts/lib/blog-post.js`; `grep -n "content/posts" .github/workflows/generate-blog-post.yml` |
 | Content-collection loader excludes `drafts/` | `cat blog-src/src/content.config.ts` (loader `base` is `./src/content/posts` only) |
 | CSP has no `unsafe-inline` in `script-src` | `grep -n "script-src" blog-src/public/_headers` |
@@ -251,5 +248,5 @@ old:
 
 Known gaps in this skill (do not fill from memory — confirm with the owner or a live GitHub check):
 - Whether branch protection on `master` is actually switched on right now (repo Settings, not a file).
-- Whether "Allow auto-merge" is enabled in repo settings (same caveat — README just instructs the owner to
-  turn it on, it isn't a file this skill can inspect).
+- Whether "Allow auto-merge" is enabled in repo settings (same caveat; the `auto-merge` job waits for CI
+  either way).

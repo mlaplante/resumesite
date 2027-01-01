@@ -117,9 +117,8 @@ resumesite/
 ├── _typos.toml                     # Spell-check exceptions for the typos workflow
 ├── package.json                    # Root npm scripts (delegates to blog-src/)
 └── .github/workflows/
-    ├── ci.yml                      # Tests, typecheck, full Astro build
+    ├── ci.yml                      # Tests, typecheck, full Astro build, then merges minor/patch dependency PRs
     ├── codeql.yml                  # CodeQL static analysis
-    ├── dependabot-auto-merge.yml   # Auto-merge minor/patch dependency PRs
     ├── generate-blog-post.yml      # AI draft generation
     ├── gitleaks.yml                # Secret scanning
     ├── link-check.yml              # Weekly dead-link sweep of blog content
@@ -371,9 +370,8 @@ The site deploys to **Cloudflare** as a Worker plus static assets:
 
 | Workflow                       | Trigger              | Purpose |
 |--------------------------------|----------------------|---------|
-| `ci.yml`                       | PRs / push to master | ESLint, Worker + lib tests, Astro typecheck, full build, Lighthouse audit |
+| `ci.yml`                       | PRs / push to master | ESLint, Worker + lib tests, Astro typecheck, full build, Lighthouse audit; then merges Dependabot's minor/patch PRs |
 | `codeql.yml`                   | PRs / push / weekly  | CodeQL static analysis of the Worker and scripts |
-| `dependabot-auto-merge.yml`    | Dependabot PRs       | Flag minor/patch dependency PRs for auto-merge |
 | `generate-blog-post.yml`       | Worker cron / daily  | Generate an AI blog draft (Claude, then Gemini) and open a PR for review, correct the claims a source shows are wrong, and list the rest in a comment; merging the PR publishes it. Dispatched daily at 07:23 UTC by the Worker's cron trigger; the GitHub `schedule:` is a backup that skips itself if today's draft exists |
 | `gitleaks.yml`                 | PRs / push to master | Secret scanning over the full git history |
 | `link-check.yml`               | Weekly / manual      | Dead-link sweep of blog content; files an issue with the report |
@@ -382,7 +380,7 @@ The site deploys to **Cloudflare** as a Worker plus static assets:
 | `sbom.yml`                     | Push to master / manual | CycloneDX SBOMs for both npm roots with signed build-provenance attestations |
 | `typos.yml`                    | PRs / push to master | Spell check; exceptions live in `_typos.toml` |
 
-`dependabot-auto-merge.yml` only *flags* a PR — GitHub completes the merge once every required check passes. Enable **Allow auto-merge** in the repository settings and add branch protection on `master` requiring the CI checks, or the merge will happen without waiting for them.
+The `auto-merge` job in `ci.yml` merges Dependabot's minor and patch PRs, and `needs` makes it wait for every other job in that file. Add any new CI job to its `needs` list, or the merge won't wait for it.
 
 ### Custom Domain
 
