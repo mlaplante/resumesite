@@ -79,7 +79,9 @@ DeviceNetworkEvents
 | where Timestamp > ago(30d)
 | where ActionType == "InboundConnectionAccepted"
 | where LocalPort in (9191, 9192)
-| where RemoteIPType == "Public"
+| where RemoteIPType in ("Public", "FourToSixMapping")
+| extend PeerIP = replace_string(RemoteIP, "::ffff:", "")
+| where RemoteIPType == "Public" or not(ipv4_is_private(PeerIP) or ipv4_is_in_range(PeerIP, "127.0.0.0/8"))
 | summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp),
             Connections = count(), SourceIPs = make_set(RemoteIP, 50)
     by DeviceName, LocalPort
@@ -97,7 +99,7 @@ PaperCut needs more care because users and multifunction devices may depend on t
 ```powershell
 $ports = '9191', '9192', '9193'
 
-Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow |
+Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True -Action Allow |
   ForEach-Object {
     $rule = $_
     $portFilter = $rule | Get-NetFirewallPortFilter
@@ -113,7 +115,7 @@ Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow |
   } | Format-Table -AutoSize
 ```
 
-This won't catch port ranges, program-based rules, or rules that allow any port, so review those separately. Then narrow the relevant rule, replacing the example name and subnets with your own:
+This won't catch port ranges, program-based rules, or rules that allow any port, so review those separately. Then narrow the relevant rule, replacing the example name and subnets with your own. `Set-NetFirewallRule` changes the local persistent store by default, so edit rules that come from Group Policy in the GPO itself:
 
 ```powershell
 Set-NetFirewallRule -Name 'YOUR-PAPERCUT-RULE-NAME' `
@@ -209,7 +211,9 @@ This query looks for public destinations contacted directly by the PaperCut serv
 DeviceNetworkEvents
 | where Timestamp > ago(30d)
 | where InitiatingProcessFileName =~ "pc-app.exe"
-| where RemoteIPType == "Public"
+| where RemoteIPType in ("Public", "FourToSixMapping")
+| extend PeerIP = replace_string(RemoteIP, "::ffff:", "")
+| where RemoteIPType == "Public" or not(ipv4_is_private(PeerIP) or ipv4_is_in_range(PeerIP, "127.0.0.0/8"))
 | summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Connections = count()
     by DeviceName, RemoteIP, RemoteUrl, RemotePort
 | order by FirstSeen desc
