@@ -98,7 +98,10 @@ def fetch(url):
         with urllib.request.urlopen(url, timeout=5, context=ctx) as r:
             return r.status, r.read(65536).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        return e.code, ""
+        try:
+            return e.code, e.read(65536).decode("utf-8", "replace")
+        except (OSError, http.client.HTTPException):
+            return e.code, ""
     except (OSError, http.client.HTTPException, ValueError):
         return None, ""
 
@@ -207,7 +210,7 @@ Here is the intended policy, in order. Zone names other than Gateway and Externa
 | 1 | Management, Admin VPN | Gateway | TCP 443, plus 22 if required | Allow |
 | 2 | UniFi device network | Gateway | Required adoption and inform services | Allow |
 | 3 | Internal, Guest, IoT | Gateway | Required DNS, DHCP, NTP | Allow |
-| 4 | Internal, Guest, IoT | Gateway | TCP 22, 80, 443, 8443, 11443 | Block and log |
+| 4 | Internal, Guest, IoT, DMZ, UniFi device network, all other VPN users and sites | Gateway | TCP 22, 80, 443, 8443, 11443 | Block and log |
 | 5 | External | Gateway | Management ports | Block and log |
 
 Some details that can cause trouble:
